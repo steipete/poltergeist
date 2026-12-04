@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Refresh terminal UI, logging, Vite, Node.js types, PostCSS, lint/format tooling, and setup-go while retaining Node.js 24 and the existing security fixes. Thanks @dependabot!
+
 - Update glob and override TypeDoc’s minimatch to include denial-of-service fixes; refresh terminal UI, command parsing, regex, PostCSS, lint/format and test tooling while preserving Node.js 24 and TypeScript 6 compatibility. Thanks @dependabot!
 - Build the Go example with patched Go 1.27.4 while preserving its Go 1.22 language minimum.
 
