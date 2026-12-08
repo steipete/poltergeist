@@ -23,8 +23,8 @@ importers:
         specifier: ^2.4.3
         version: 2.4.3
       arkregex:
-        specifier: ^0.0.15
-        version: 0.0.15
+        specifier: ^0.0.20
+        version: 0.0.20
       chalk:
         specifier: ^6.0.1
         version: 6.0.1
@@ -109,9 +109,6 @@ importers:
         version: 5.1.1(@types/node@26.6.11)(@vitest/coverage-v8@5.1.1)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
 packages:
-
-  '@ark/util@0.56.9':
-    resolution: {integrity: sha512-/yA1me+AMmI75VaQ5owz1A1owopAJ0ZZFXy9SI1Q69kErJfxuglQBYjGeOTFyygJjZ9Rf4UjCtD5XTuEiNiGHw==}
 
   '@babel/helper-string-parser@7.29.7':
     resolution: {integrity: sha512-Pb5ijPrZ89GDH8223L4UP8i6QApWxs04RbPQJTeWDV0/keR2E36MeKnyr6LYmUUvqRRI+Iv87SuF1W6ErINzYw==}
@@ -798,8 +795,8 @@ packages:
   argparse@2.0.1:
     resolution: {integrity: sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==}
 
-  arkregex@0.0.15:
-    resolution: {integrity: sha512-mu9vS4b8kTipqr2AfVIL1NYhGH47CZgPdYFzB762lu4/dsxm7hmNsN3ayDahcM9OhepOpTQc+W744yh4KE+mAw==}
+  arkregex@0.0.20:
+    resolution: {integrity: sha512-2CkuWH4Fh3GccndAYWpIsCjd2U4WjZ537jsScfhgzO4aLPPrHM1tC/KK0nPd1XWQr50LStzeimYv6PVko4Lb5w==}
 
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
@@ -1366,8 +1363,6 @@ packages:
 
 snapshots:
 
-  '@ark/util@0.56.9': {}
-
   '@babel/helper-string-parser@7.29.7': {}
 
   '@babel/helper-validator-identifier@7.29.7': {}
@@ -1775,9 +1770,7 @@ snapshots:
 
   argparse@2.0.1: {}
 
-  arkregex@0.0.15:
-    dependencies:
-      '@ark/util': 0.56.9
+  arkregex@0.0.20: {}
 
   assertion-error@2.0.1: {}
 
