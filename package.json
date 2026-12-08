@@ -94,7 +94,7 @@
     "commander": "^15.1.0",
     "es-toolkit": "^1.53.2",
     "fb-watchman": "^2.0.4",
-    "glob": "^14.0.6",
+    "glob": "^15.0.0",
     "node-notifier": "^10.0.1",
     "ora": "^10.0.0",
     "wrap-ansi": "^10.0.2",
