@@ -511,7 +511,7 @@ export class StatusPanelController {
         const cache = this.scriptCache.get(cacheKey);
         const cooldownMs = (scriptConfig.cooldownSeconds ?? 60) * 1000;
         if (!force && cache && now - cache.lastRun < cooldownMs) {
-          if ((cache.result.exitCode ?? 0) !== 0) {
+          if (cache.result.exitCode !== 0) {
             scriptFailures += 1;
           }
           return cache.result;
@@ -520,7 +520,7 @@ export class StatusPanelController {
         const scriptStart = Date.now();
         const result = await this.runStatusScript(scriptConfig, this.options.projectRoot);
         const scriptMs = Date.now() - scriptStart;
-        if ((result.exitCode ?? 0) !== 0) {
+        if (result.exitCode !== 0) {
           scriptFailures += 1;
           this.options.logger.warn(
             `[Panel] Status script "${scriptConfig.label}" exited ${result.exitCode}`,
@@ -625,7 +625,7 @@ export class StatusPanelController {
             `[PanelProfile] summary ${scriptConfig.label} ran in ${scriptMs}ms (exit ${result.exitCode ?? 0})`,
           );
         }
-        if ((result.exitCode ?? 0) !== 0) {
+        if (result.exitCode !== 0) {
           this.options.logger.warn(
             `[Panel] Summary script "${scriptConfig.label}" exited ${result.exitCode}`,
           );

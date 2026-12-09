@@ -349,7 +349,7 @@ export function formatTargets(
 
   if (globalScripts.length > 0) {
     globalScripts.forEach((script) => {
-      const isFail = (script.exitCode ?? 0) !== 0;
+      const isFail = script.exitCode !== 0;
       const name = colors.muted(script.label);
       const primaryLine = script.lines?.[0]?.trim() || (isFail ? "failed" : "ok");
       const statusText = isFail ? colors.failure(primaryLine) : colors.muted(primaryLine);
@@ -652,10 +652,10 @@ function formatDurationShort(ms: number): string {
 }
 
 function scriptColorFromExitCode(exitCode?: number | null): (value: string) => string {
-  if (!exitCode || exitCode <= 0) {
-    return colors.success;
+  if (exitCode === null || exitCode === undefined || exitCode > 0) {
+    return colors.failure;
   }
-  return colors.failure;
+  return colors.success;
 }
 
 function postBuildColor(status?: string): (value: string) => string {
@@ -776,7 +776,7 @@ function normalizeScriptLine(
 ): string {
   const looksLikeSwiftLint = isSwiftLint(label, line);
 
-  if (looksLikeSwiftLint && isFirstLine && (exitCode ?? 0) === 0) {
+  if (looksLikeSwiftLint && isFirstLine && exitCode === 0) {
     const zeroMatch = /swiftlint:\s*0\s+errors\s*\/\s*0\s+warnings/i;
     if (zeroMatch.test(line)) {
       return "SwiftLint ✓";

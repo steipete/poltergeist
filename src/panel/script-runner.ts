@@ -22,6 +22,23 @@ interface ScriptExecutionResult {
   maxLines: number;
 }
 
+interface ExecFailure {
+  code?: number | string | null;
+  killed?: boolean;
+  signal?: NodeJS.Signals | null;
+  message?: string;
+  stdout?: string;
+  stderr?: string;
+}
+
+// Timeout and signal kills reject with code null. 124 is the conventional timeout status.
+function exitCodeFromExecFailure(error: ExecFailure): number | null {
+  if (typeof error.code === "number") return error.code;
+  if (typeof error.code === "string") return Number.parseInt(error.code, 10);
+  if (error.signal || error.killed || error.code === null || error.code === undefined) return 124;
+  return null;
+}
+
 export function extractLines(stdout?: string, stderr?: string, maxLines: number = 1): string[] {
   const combined = `${stdout ?? ""}\n${stderr ?? ""}`.trim();
   if (!combined) {
@@ -62,7 +79,7 @@ async function executeScript(
     };
   } catch (error) {
     const durationMs = Date.now() - start;
-    const execError = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+    const execError = error as ExecFailure;
     const fullLines = extractLines(execError.stdout, execError.stderr, 1000);
     if (fullLines.length === 0) {
       fullLines.push(`Error: ${execError.message}`);
@@ -71,12 +88,7 @@ async function executeScript(
     const lines = formatted.slice(0, options.maxLines);
     return {
       lines,
-      exitCode:
-        typeof execError.code === "number"
-          ? execError.code
-          : typeof execError.code === "string"
-            ? Number.parseInt(execError.code, 10)
-            : null,
+      exitCode: exitCodeFromExecFailure(execError),
       durationMs,
       lastRun: now,
       maxLines: options.maxLines,
