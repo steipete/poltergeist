@@ -25,6 +25,7 @@ describe("script execution failures", () => {
     { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", killed: false, signal: null, expected: 1 },
     { code: undefined, killed: false, signal: null, expected: 1 },
     { code: 2, killed: false, signal: null, expected: 2 },
+    { code: 7, killed: true, signal: null, expected: 124 },
     { code: "3", killed: false, signal: null, expected: 3 },
   ])("reports $code / $signal / killed=$killed as $expected", async ({ expected, ...error }) => {
     Object.assign(failure, error);

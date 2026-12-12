@@ -48,14 +48,16 @@ async function executeScript(
 
   const start = Date.now();
   try {
-    const { stdout, stderr } = await execAsync(command, execOptions);
+    const execution = execAsync(command, execOptions);
+    const { stdout, stderr } = await execution;
     const durationMs = Date.now() - start;
     const fullLines = extractLines(stdout, stderr, 1000);
     const formatted = formatTestOutput(fullLines, options.formatter ?? "auto", command);
     const lines = formatted.slice(0, options.maxLines);
     return {
       lines,
-      exitCode: 0,
+      // A SIGTERM handler can exit zero after exec has killed the child on timeout.
+      exitCode: execution.child.killed ? 124 : 0,
       durationMs,
       lastRun: now,
       maxLines: options.maxLines,
@@ -71,7 +73,11 @@ async function executeScript(
     const code = Number(execError.code);
     // exec uses null for killed processes and symbolic codes for launch/buffer errors.
     const exitCode =
-      Number.isInteger(code) && code !== 0 ? code : execError.killed && execError.signal ? 124 : 1;
+      execError.killed && (execError.signal || Number.isInteger(code))
+        ? 124
+        : Number.isInteger(code) && code !== 0
+          ? code
+          : 1;
     const fullLines = extractLines(execError.stdout, execError.stderr, 1000);
     if (fullLines.length === 0) {
       fullLines.push(`Error: ${execError.message}`);

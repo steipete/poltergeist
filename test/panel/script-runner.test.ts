@@ -41,6 +41,24 @@ describe("script-runner", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32").each([0, 7])(
+    "reports a timeout even when a script handles SIGTERM and exits %i",
+    async (exitCode) => {
+      for (const run of [runStatusScript, runSummaryScript]) {
+        const result = await run(
+          {
+            label: "graceful timeout",
+            command: `trap 'exit ${exitCode}' TERM; while :; do :; done`,
+            timeoutSeconds: 0.05,
+          },
+          projectRoot,
+        );
+
+        expect(result.exitCode).toBe(124);
+      }
+    },
+  );
+
   it("captures non-zero exit code and stderr for summary scripts", async () => {
     const result = await runSummaryScript(
       {
