@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Report timed-out panel status and summary scripts as failures; handle launch and output-buffer errors without hiding failures. Thanks @SebTardif!
+- Patch minimatch cache poisoning and refresh glob, terminal UI, regex, and Vite dependencies while preserving Node.js 24 support. Thanks @dependabot!
 
 - Pin development-tool subprocess spawning to patched cross-spawn 7.1.2, fixing Windows batch-command and argument injection vulnerabilities.
 

@@ -87,14 +87,14 @@
     "oracle": "oracle"
   },
   "dependencies": {
-    "@earendil-works/pi-tui": "^1.7.0",
+    "@earendil-works/pi-tui": "^1.8.0",
     "@logtape/logtape": "^2.4.3",
-    "arkregex": "^0.0.15",
+    "arkregex": "^0.0.20",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
     "es-toolkit": "^1.53.2",
     "fb-watchman": "^2.0.4",
-    "glob": "^14.0.6",
+    "glob": "^15.0.0",
     "node-notifier": "^10.0.1",
     "ora": "^10.0.0",
     "wrap-ansi": "^10.0.2",
@@ -117,7 +117,7 @@
     "typedoc": "^0.28.20",
     "typedoc-plugin-mermaid": "^1.12.0",
     "typescript": "^6.0.3",
-    "vite": "^8.4.0",
+    "vite": "^8.4.1",
     "vitest": "^5.1.1"
   },
   "engines": {
