@@ -97,6 +97,6 @@ test('built panel scripts report timeouts and launch failures with nonzero exit 
       assert.equal(launchFailure.exitCode, 1);
     }
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
