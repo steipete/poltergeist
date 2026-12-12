@@ -41,7 +41,7 @@ Fields:
 
 Behavior:
 - Cached results emit immediately on panel start; reruns happen in the background respecting `refreshSeconds`.
-- Non-zero exit codes are shown but still rendered; use exit codes to flag “needs attention”.
+- Non-zero exit codes are shown but still rendered; use exit codes to flag “needs attention”. Status and summary scripts stopped by their timeout report exit code 124; other execution failures without a numeric exit code report 1.
 - Scripts execute with `FORCE_COLOR=0` and 1 MB stdout/stderr buffer.
 
 ### Example: dependency dry-run every 30 minutes

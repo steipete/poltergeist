@@ -24,6 +24,41 @@ describe("script-runner", () => {
     expect(result.maxLines).toBe(1);
   });
 
+  it.each([runStatusScript, runSummaryScript])(
+    "reports a timed-out process as a failure",
+    async (run) => {
+      const result = await run(
+        {
+          label: "timeout",
+          command: 'node -e "setTimeout(() => {}, 500)"',
+          timeoutSeconds: 0.05,
+        },
+        projectRoot,
+      );
+
+      expect(result.exitCode).toBe(124);
+      expect(result.lines.join("\n")).toContain("Error:");
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([0, 7])(
+    "reports a timeout even when a script handles SIGTERM and exits %i",
+    async (exitCode) => {
+      for (const run of [runStatusScript, runSummaryScript]) {
+        const result = await run(
+          {
+            label: "graceful timeout",
+            command: `trap 'exit ${exitCode}' TERM; while :; do :; done`,
+            timeoutSeconds: 0.05,
+          },
+          projectRoot,
+        );
+
+        expect(result.exitCode).toBe(124);
+      }
+    },
+  );
+
   it("captures non-zero exit code and stderr for summary scripts", async () => {
     const result = await runSummaryScript(
       {
