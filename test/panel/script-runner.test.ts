@@ -24,6 +24,23 @@ describe("script-runner", () => {
     expect(result.maxLines).toBe(1);
   });
 
+  it.each([runStatusScript, runSummaryScript])(
+    "reports a timed-out process as a failure",
+    async (run) => {
+      const result = await run(
+        {
+          label: "timeout",
+          command: 'node -e "setTimeout(() => {}, 500)"',
+          timeoutSeconds: 0.05,
+        },
+        projectRoot,
+      );
+
+      expect(result.exitCode).toBe(124);
+      expect(result.lines.join("\n")).toContain("Error:");
+    },
+  );
+
   it("captures non-zero exit code and stderr for summary scripts", async () => {
     const result = await runSummaryScript(
       {

@@ -80,3 +80,23 @@ test('built logs CLI renders compiler text and JSON without losing target filter
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test('built panel scripts report timeouts and launch failures with nonzero exit codes', async () => {
+  const { runStatusScript, runSummaryScript } = await import('../dist/panel/script-runner.js');
+  const temp = mkdtempSync(join(tmpdir(), 'poltergeist scripts '));
+  try {
+    for (const run of [runStatusScript, runSummaryScript]) {
+      const script = {
+        label: 'timeout',
+        command: `"${process.execPath}" -e "setTimeout(() => {}, 500)"`,
+        timeoutSeconds: 0.05,
+      };
+      const timeout = await run(script, temp);
+      assert.equal(timeout.exitCode, 124);
+      const launchFailure = await run(script, join(temp, 'missing-directory'));
+      assert.equal(launchFailure.exitCode, 1);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

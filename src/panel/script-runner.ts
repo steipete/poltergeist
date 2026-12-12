@@ -62,7 +62,16 @@ async function executeScript(
     };
   } catch (error) {
     const durationMs = Date.now() - start;
-    const execError = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+    const execError = error as NodeJS.ErrnoException & {
+      killed?: boolean;
+      signal?: NodeJS.Signals | null;
+      stdout?: string;
+      stderr?: string;
+    };
+    const code = Number(execError.code);
+    // exec uses null for killed processes and symbolic codes for launch/buffer errors.
+    const exitCode =
+      Number.isInteger(code) && code !== 0 ? code : execError.killed && execError.signal ? 124 : 1;
     const fullLines = extractLines(execError.stdout, execError.stderr, 1000);
     if (fullLines.length === 0) {
       fullLines.push(`Error: ${execError.message}`);
@@ -71,12 +80,7 @@ async function executeScript(
     const lines = formatted.slice(0, options.maxLines);
     return {
       lines,
-      exitCode:
-        typeof execError.code === "number"
-          ? execError.code
-          : typeof execError.code === "string"
-            ? Number.parseInt(execError.code, 10)
-            : null,
+      exitCode,
       durationMs,
       lastRun: now,
       maxLines: options.maxLines,

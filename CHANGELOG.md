@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Report timed-out panel status and summary scripts as failures; handle launch and output-buffer errors without hiding failures. Thanks @SebTardif!
+
 - Pin development-tool subprocess spawning to patched cross-spawn 7.1.2, fixing Windows batch-command and argument injection vulnerabilities.
 
 - Refresh terminal UI, logging, Vite, Node.js types, PostCSS, lint/format tooling, and setup-go while retaining Node.js 24 and the existing security fixes. Thanks @dependabot!
