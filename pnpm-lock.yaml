@@ -23,8 +23,8 @@ importers:
         specifier: ^2.4.3
         version: 2.4.3
       arkregex:
-        specifier: ^0.0.20
-        version: 0.0.20
+        specifier: ^0.0.22
+        version: 0.0.22
       chalk:
         specifier: ^6.0.1
         version: 6.0.1
@@ -795,8 +795,8 @@ packages:
   argparse@2.0.1:
     resolution: {integrity: sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==}
 
-  arkregex@0.0.20:
-    resolution: {integrity: sha512-2CkuWH4Fh3GccndAYWpIsCjd2U4WjZ537jsScfhgzO4aLPPrHM1tC/KK0nPd1XWQr50LStzeimYv6PVko4Lb5w==}
+  arkregex@0.0.22:
+    resolution: {integrity: sha512-kLjUoSjn913xY6zsZ9qkNjUYshK8SQzxa0XD3MGDiLqMm/buOPt+mlBSPJVCcBCnLdP0oroXKTxZtuzvJBQarA==}
 
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
@@ -1754,7 +1754,7 @@ snapshots:
 
   argparse@2.0.1: {}
 
-  arkregex@0.0.20: {}
+  arkregex@0.0.22: {}
 
   assertion-error@2.0.1: {}
 
