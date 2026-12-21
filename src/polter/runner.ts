@@ -1,7 +1,7 @@
 import chalk from "chalk";
-import { existsSync, readFileSync } from "fs";
 import type { ParsedPolterOptions } from "../cli-shared/polter-command.js";
-import type { Target } from "../types.js";
+import type { PoltergeistState } from "../state.js";
+import { FileSystemUtils } from "../utils/filesystem.js";
 import { ConfigurationManager } from "../utils/config-manager.js";
 import { poltergeistMessage } from "../utils/ghost.js";
 import { isBinaryFresh, resolveBinaryPath } from "./binaries.js";
@@ -12,27 +12,46 @@ import {
   warnIfBuildStaleByAge,
 } from "./build-status.js";
 import { executeStaleWithWarning, executeTarget } from "./execution.js";
-import { showPolterHelp } from "./help.js";
 import { getTimeAgo } from "./time.js";
 import { runWithWatchMode } from "./watch-mode.js";
 
-async function runWrapperWithDefaults(
-  targetName: string | undefined,
-  args: string[],
-  options: ParsedPolterOptions,
-) {
-  if (options.help || !targetName) {
-    await showPolterHelp();
-    process.exit(0);
+function reportLastFailure(projectRoot: string, targetName: string) {
+  const file = getStateFile(projectRoot, targetName);
+  const state = file ? FileSystemUtils.readJsonFile<PoltergeistState>(file) : null;
+  const failure = state?.lastBuildError;
+  if (!failure) {
+    if (state?.lastBuild?.errorSummary)
+      console.error(chalk.red(`   Error: ${state.lastBuild.errorSummary}`));
+    return { shouldAutoRebuild: false };
   }
 
-  await runWrapper(targetName, args, options);
+  const { exitCode, errorOutput, timestamp } = failure;
+  const failedAt = new Date(timestamp);
+  console.error(chalk.gray(`   Failed ${getTimeAgo(failedAt)} with exit code ${exitCode}`));
+  const shouldAutoRebuild = Date.now() - failedAt.getTime() < 5 * 60 * 1000;
+  if (Array.isArray(errorOutput) && errorOutput.length) {
+    console.error(chalk.red("   Error output:"));
+    for (const line of errorOutput.slice(-3)) console.error(chalk.gray(`     ${line}`));
+    for (const line of errorOutput) {
+      if (typeof line !== "string") continue;
+      if (line.includes("Another instance of SwiftPM is already running")) {
+        return { shouldAutoRebuild, stuckBuildType: "SwiftPM" };
+      }
+      if (
+        /another process is already running|resource temporarily unavailable|file is locked|cannot obtain lock/.test(
+          line,
+        )
+      ) {
+        return { shouldAutoRebuild, stuckBuildType: "build process" };
+      }
+    }
+  }
+  return { shouldAutoRebuild };
 }
 
 export async function runWrapper(targetName: string, args: string[], options: ParsedPolterOptions) {
   const isSilentTarget = targetName === "peekaboo";
   const effectiveVerbose = isSilentTarget ? false : options.verbose;
-  let poltergeistNotRunning = false;
 
   try {
     const discovery = await ConfigurationManager.discoverAndLoadConfig();
@@ -57,7 +76,7 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
 
     const { config, projectRoot } = discovery;
 
-    const target = ConfigurationManager.findTarget(config, targetName) as Target | undefined;
+    const target = ConfigurationManager.findTarget(config, targetName);
     if (!target) {
       if (options.verbose) {
         console.warn(
@@ -105,7 +124,6 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
     }
 
     if (status === "poltergeist-not-running") {
-      poltergeistNotRunning = true;
       const binaryPath = resolveBinaryPath(target.name, projectRoot);
       const fresh = await isBinaryFresh(projectRoot, target.name, binaryPath);
 
@@ -208,64 +226,7 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
         if (!options.force) {
           console.error(chalk.red("👻 [Poltergeist] Last build failed"));
 
-          const stateFile = getStateFile(projectRoot, targetName);
-          let shouldAutoRebuild = false;
-
-          if (stateFile && existsSync(stateFile)) {
-            try {
-              const state = JSON.parse(readFileSync(stateFile, "utf-8"));
-
-              if (state.lastBuildError) {
-                const { exitCode, errorOutput, timestamp } = state.lastBuildError;
-                const timeAgo = getTimeAgo(new Date(timestamp));
-                console.error(chalk.gray(`   Failed ${timeAgo} with exit code ${exitCode}`));
-
-                const errorAge = Date.now() - new Date(timestamp).getTime();
-                shouldAutoRebuild = errorAge < 5 * 60 * 1000;
-
-                if (errorOutput && errorOutput.length > 0) {
-                  console.error(chalk.red("   Error output:"));
-                  errorOutput.slice(-3).forEach((line: string) => {
-                    console.error(chalk.gray(`     ${line}`));
-                  });
-                }
-              } else if (state.lastBuild?.errorSummary) {
-                console.error(chalk.red(`   Error: ${state.lastBuild.errorSummary}`));
-              }
-            } catch (_e) {
-              // ignore malformed state
-            }
-          }
-
-          let mightBeStuckBuild = false;
-          let stuckBuildType: string | null = null;
-          if (stateFile && existsSync(stateFile)) {
-            try {
-              const state = JSON.parse(readFileSync(stateFile, "utf-8"));
-              if (
-                state.lastBuildError?.errorOutput?.some((line: string) => {
-                  if (line.includes("Another instance of SwiftPM is already running")) {
-                    stuckBuildType = "SwiftPM";
-                    return true;
-                  }
-                  if (
-                    line.includes("another process is already running") ||
-                    line.includes("resource temporarily unavailable") ||
-                    line.includes("file is locked") ||
-                    line.includes("cannot obtain lock")
-                  ) {
-                    stuckBuildType = "build process";
-                    return true;
-                  }
-                  return false;
-                })
-              ) {
-                mightBeStuckBuild = true;
-              }
-            } catch (_e) {
-              // ignore
-            }
-          }
+          const { shouldAutoRebuild, stuckBuildType } = reportLastFailure(projectRoot, targetName);
 
           if (shouldAutoRebuild && !process.env.POLTERGEIST_NO_AUTO_REBUILD) {
             console.log(chalk.yellow("\n🔄 Attempting automatic rebuild..."));
@@ -305,10 +266,8 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
               process.exit(1);
             }
           } else {
-            if (mightBeStuckBuild) {
-              console.error(
-                chalk.yellow(`\n   ⚠️  Detected stuck ${stuckBuildType || "build process"}`),
-              );
+            if (stuckBuildType) {
+              console.error(chalk.yellow(`\n   ⚠️  Detected stuck ${stuckBuildType}`));
               console.error(chalk.yellow("   Solutions:"));
               if (stuckBuildType === "SwiftPM") {
                 console.error("   • Kill stuck process: killall swift-build");
@@ -341,14 +300,14 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
         break;
 
       case "unknown":
-        if (!isSilentTarget && !poltergeistNotRunning) {
+        if (!isSilentTarget) {
           console.warn(chalk.yellow("👻 [Poltergeist] ⚠ Build status unknown, proceeding..."));
         }
         break;
     }
 
     if (status === "success" || status === "poltergeist-not-running" || status === "failed") {
-      warnIfBuildStaleByAge(projectRoot, target.name, 10);
+      warnIfBuildStaleByAge(projectRoot, target.name);
     }
 
     if (options.watch) {
@@ -358,7 +317,6 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
         args,
         options,
         initialStatus: status,
-        poltergeistNotRunning,
       });
       return;
     }
@@ -388,5 +346,3 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
     process.exit(1);
   }
 }
-
-export { runWrapperWithDefaults };

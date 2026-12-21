@@ -1,7 +1,6 @@
 import chalk from "chalk";
 import { existsSync } from "fs";
 import type { PoltergeistState } from "../state.js";
-import type { Target } from "../types.js";
 import { ConfigurationManager } from "../utils/config-manager.js";
 import { FileSystemUtils } from "../utils/filesystem.js";
 import { getBuildStatus, isPoltergeistRunning } from "./build-status.js";
@@ -32,33 +31,15 @@ export async function showPolterHelp(): Promise<void> {
         console.log(chalk.bold("AVAILABLE TARGETS"));
 
         for (const target of executableTargets) {
-          const status = await getBuildStatus(projectRoot, target as Target);
-          let statusIcon = "";
-          let statusText = "";
-
-          switch (status) {
-            case "success":
-              statusIcon = chalk.green("✓");
-              statusText = chalk.gray(" (ready)");
-              break;
-            case "building":
-              statusIcon = chalk.yellow("⟳");
-              statusText = chalk.yellow(" (building)");
-              break;
-            case "failed":
-              statusIcon = chalk.red("✗");
-              statusText = chalk.red(" (failed)");
-              break;
-            case "poltergeist-not-running":
-              statusIcon = chalk.gray("○");
-              statusText = chalk.gray(" (daemon not running)");
-              break;
-            default:
-              statusIcon = chalk.gray("?");
-              statusText = "";
-          }
-
-          console.log(`  ${statusIcon} ${chalk.cyan(target.name)}${statusText}`);
+          const status = await getBuildStatus(projectRoot, target);
+          const label = {
+            success: [chalk.green("✓"), " (ready)"],
+            building: [chalk.yellow("⟳"), " (building)"],
+            failed: [chalk.red("✗"), " (failed)"],
+            "poltergeist-not-running": [chalk.gray("○"), " (daemon not running)"],
+            unknown: [chalk.gray("?"), ""],
+          }[status];
+          console.log(`  ${label[0]} ${chalk.cyan(target.name)}${chalk.gray(label[1])}`);
         }
         console.log("");
 

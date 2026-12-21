@@ -16,7 +16,6 @@ interface WatchModeContext {
   args: string[];
   options: ParsedPolterOptions;
   initialStatus: string;
-  poltergeistNotRunning: boolean;
 }
 
 export async function runWithWatchMode({
@@ -25,9 +24,8 @@ export async function runWithWatchMode({
   args,
   options,
   initialStatus,
-  poltergeistNotRunning,
 }: WatchModeContext): Promise<void> {
-  if (poltergeistNotRunning) {
+  if (initialStatus === "poltergeist-not-running") {
     console.warn(
       chalk.yellow(
         "👻 [Poltergeist] Daemon not detected — watch mode will restart once fresh builds appear.",
@@ -118,7 +116,7 @@ export async function runWithWatchMode({
       return Promise.resolve();
     }
 
-    const childRef = currentChild as ChildProcess;
+    const childRef = currentChild;
     return new Promise((resolve) => {
       const finalize = () => {
         currentChild = null;
