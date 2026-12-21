@@ -2,14 +2,12 @@ import { appendFileSync } from "node:fs";
 import {
   type Component,
   Container,
-  type DefaultTextStyle,
   Markdown,
   type MarkdownTheme,
   ProcessTerminal,
   Spacer,
   Text,
 } from "@earendil-works/pi-tui";
-import wrapAnsi from "wrap-ansi";
 
 import type { Logger } from "../logger.js";
 import { cycleChannelIndex, DEFAULT_LOG_CHANNEL } from "../utils/log-channels.js";
@@ -21,8 +19,8 @@ import {
   getSummaryModes,
   hasSummaryRow,
   resolveSummaryMode,
-  getLogChannels as stateLogChannels,
-  getSelectedChannel as stateSelectedChannel,
+  getLogChannels,
+  getSelectedChannel,
   syncLogChannelState,
 } from "./panel-state.js";
 import {
@@ -41,6 +39,7 @@ import type { PanelSnapshot, TargetPanelEntry } from "./types.js";
 import { buildPanelViewState, type PanelViewState } from "./view-state.js";
 
 const LOG_FETCH_LIMIT = 40;
+const BANNER_MS = 15_000;
 const SUMMARY_FRACTION = 0.5; // summary gets half of remaining lines when selected
 
 class PanelView extends Container {
@@ -49,7 +48,9 @@ class PanelView extends Container {
   private readonly globalScripts = new Text("", 0, 0);
   private readonly dirtyFiles = new Text("", 0, 0);
   private readonly aiHeader = new Text("", 0, 0);
-  private readonly aiMarkdown = createWordWrappedMarkdown();
+  private readonly aiMarkdown = new Markdown("", 0, 0, getPanelMarkdownTheme(), {
+    color: colors.text,
+  });
   private readonly logs = new Text("", 0, 0);
   private readonly footer = new Text("", 0, 0);
 
@@ -69,8 +70,7 @@ class PanelView extends Container {
   public update(state: PanelViewState): void {
     const { snapshot } = state;
     const { scriptsByTarget, globalScripts } = splitStatusScripts(snapshot.statusScripts ?? []);
-    const summaryIndex = state.summaryRowLabel ? state.rows.length : null;
-    const rowStart = summaryIndex !== null ? summaryIndex + 1 : state.rows.length;
+    const rowStart = state.rows.length + (state.summaryRowLabel ? 1 : 0);
     const rowSummaries = state.rowSummaries.map((row, idx) => ({
       ...row,
       selected: state.selectedRowIndex === rowStart + idx,
@@ -99,6 +99,7 @@ class PanelView extends Container {
     const showSummary = state.summarySelected || Boolean(state.customSummary);
     if (showSummary) {
       const summaryDivider = colors.line("─".repeat(Math.max(4, state.width)));
+      const summaryLimit = Math.max(1, Math.floor(state.logLimit * SUMMARY_FRACTION));
       if (state.customSummary) {
         const headerText = colors.header(`\n${state.customSummary.label}:`);
         this.aiHeader.setText(`${headerText}\n${summaryDivider}`);
@@ -116,15 +117,12 @@ class PanelView extends Container {
           this.dirtyFiles.setText("");
           const headerText = aiSummary.header ?? colors.header("AI Summary of changed files:");
           this.aiHeader.setText(`\n${headerText}\n${summaryDivider}`);
-          const limitedBody = limitSummaryLines(
-            aiSummary.body.trim(),
-            Math.max(1, Math.floor(state.logLimit * SUMMARY_FRACTION)),
-          );
+          const limitedBody = limitSummaryLines(aiSummary.body.trim(), summaryLimit);
           this.aiMarkdown.setText(limitedBody);
         } else {
           const limitedDirty = limitSummaryLines(
             formatDirtyFiles(snapshot, state.width),
-            Math.max(1, Math.floor(state.logLimit * SUMMARY_FRACTION)),
+            summaryLimit,
           );
           this.dirtyFiles.setText(limitedDirty);
           this.aiHeader.setText("");
@@ -133,11 +131,10 @@ class PanelView extends Container {
       } else {
         const limitedDirty = limitSummaryLines(
           formatDirtyFiles(snapshot, state.width),
-          Math.max(1, Math.floor(state.logLimit * SUMMARY_FRACTION)),
+          summaryLimit,
         );
         const dirtyBody = limitedDirty.trim().length > 0 ? limitedDirty : colors.muted("Git clean");
-        const divider = colors.line("─".repeat(Math.max(4, state.width)));
-        this.aiHeader.setText(`${colors.header("\nGit dirty files:")}\n${divider}`);
+        this.aiHeader.setText(`${colors.header("\nGit dirty files:")}\n${summaryDivider}`);
         this.dirtyFiles.setText(`${dirtyBody}\n${summaryDivider}`);
         this.aiMarkdown.setText("");
       }
@@ -212,13 +209,12 @@ export class PanelApp {
   private scriptBanner?: {
     text: string;
     expires: number;
-    created: number;
     durationMs: number;
     targets?: string[];
   };
   private bannerTimeout?: NodeJS.Timeout;
   // Left/right cycles through available log channels for the selected target.
-  private readonly logChannelIndex = new Map<string, number>();
+  private logChannelIndex = new Map<string, number>();
   // If only a single channel exists, left/right toggles between all/test-filtered logs.
   private logViewMode: "all" | "tests" = "all";
   // Left/right while on summary toggles AI vs Git summary.
@@ -241,28 +237,27 @@ export class PanelApp {
     }
 
     this.invalidateTuiCache();
-    this.updateView("resize");
+    this.updateView();
   };
 
   constructor(options: PanelAppOptions) {
     this.controller = options.controller;
     this.logger = options.logger;
     this.snapshot = this.controller.getSnapshot();
-    const initialRows = buildTargetRows(this.snapshot.targets);
-    if (this.snapshot.preferredIndex !== undefined && initialRows.length > 0) {
-      const preferredTarget = this.snapshot.targets[this.snapshot.preferredIndex];
-      const preferredName = preferredTarget?.name;
-      const preferredIdx =
-        preferredName !== undefined
-          ? initialRows.findIndex((t) => t.target.name === preferredName)
-          : -1;
-      this.selectedRowIndex = preferredIdx >= 0 ? preferredIdx : 0;
-    } else {
-      this.selectedRowIndex = initialRows.length > 0 ? 0 : 0;
-    }
+    const initialRows = this.getRows();
+    const preferred = this.snapshot.targets[this.snapshot.preferredIndex];
+    this.selectedRowIndex = preferred
+      ? Math.max(
+          0,
+          initialRows.findIndex((row) => row.target.name === preferred.name),
+        )
+      : 0;
     this.summaryMode = getDefaultSummaryMode(this.snapshot);
-    this.syncLogChannelState(this.snapshot.targets);
-    this.logChannelLabel = this.getSelectedChannel(initialRows[this.selectedRowIndex]?.target);
+    this.logChannelIndex = syncLogChannelState(this.snapshot.targets, this.logChannelIndex);
+    this.logChannelLabel = getSelectedChannel(
+      this.logChannelIndex,
+      initialRows[this.selectedRowIndex]?.target,
+    );
 
     this.tui.addChild(this.view);
     // Input bridge never renders anything but receives all keyboard input.
@@ -281,7 +276,7 @@ export class PanelApp {
       this.exitResolver = resolve;
     });
 
-    this.updateView("init");
+    this.updateView();
 
     this.unsubscribe = this.controller.onUpdate((snapshot) => {
       this.handleSnapshot(snapshot);
@@ -300,9 +295,8 @@ export class PanelApp {
           : event.label;
       this.scriptBanner = {
         text: `${label} exited ${event.exitCode ?? "null"}`,
-        created: Date.now(),
-        expires: Date.now() + 15000,
-        durationMs: 15000,
+        expires: Date.now() + BANNER_MS,
+        durationMs: BANNER_MS,
         targets: event.targets,
       };
       if (this.bannerTimeout) {
@@ -311,10 +305,10 @@ export class PanelApp {
       this.bannerTimeout = setTimeout(() => {
         if (this.scriptBanner && this.scriptBanner.expires <= Date.now()) {
           this.scriptBanner = undefined;
-          this.updateView("banner-expire");
+          this.updateView();
         }
-      }, 15000);
-      this.updateView("script-event");
+      }, BANNER_MS);
+      this.updateView();
     });
 
     this.tui.start();
@@ -335,18 +329,10 @@ export class PanelApp {
       return;
     }
     this.disposed = true;
-    if (this.unsubscribe) {
-      this.unsubscribe();
-      this.unsubscribe = undefined;
-    }
-    if (this.unsubscribeLogs) {
-      this.unsubscribeLogs();
-      this.unsubscribeLogs = undefined;
-    }
-    if (this.unsubscribeScripts) {
-      this.unsubscribeScripts();
-      this.unsubscribeScripts = undefined;
-    }
+    this.unsubscribe?.();
+    this.unsubscribeLogs?.();
+    this.unsubscribeScripts?.();
+    this.unsubscribe = this.unsubscribeLogs = this.unsubscribeScripts = undefined;
     if (this.resizeListenerAttached && typeof process.stdout.off === "function") {
       process.stdout.off("resize", this.handleTerminalResize);
       this.resizeListenerAttached = false;
@@ -369,27 +355,18 @@ export class PanelApp {
 
   private handleSnapshot(next: PanelSnapshot): void {
     this.snapshot = next;
-    this.syncLogChannelState(next.targets);
+    this.logChannelIndex = syncLogChannelState(next.targets, this.logChannelIndex);
     const ordered = this.getRows();
-    const totalRows = ordered.length + (hasSummaryRow(next) ? 1 : 0) + getRowSummaries(next).length;
-    const maxIndex = Math.max(0, totalRows - 1);
-    if (!this.userNavigated) {
-      if (next.preferredIndex !== undefined && next.targets.length > 0) {
-        const preferred = next.targets[next.preferredIndex];
-        const preferredIdx = ordered.findIndex((t) => t.target.name === preferred?.name);
-        this.selectedRowIndex =
-          preferredIdx >= 0 ? preferredIdx : Math.min(this.selectedRowIndex, maxIndex);
-      } else {
-        this.selectedRowIndex = Math.min(this.selectedRowIndex, maxIndex);
-      }
-    } else if (this.selectedRowIndex > maxIndex) {
-      this.selectedRowIndex = maxIndex;
-    }
+    const preferred = !this.userNavigated && next.targets[next.preferredIndex];
+    const index = preferred ? ordered.findIndex((row) => row.target.name === preferred.name) : -1;
+    this.selectedRowIndex =
+      index >= 0 ? index : Math.min(this.selectedRowIndex, this.maxRowIndex(ordered));
+
     const selectedEntry = ordered[this.selectedRowIndex]?.target;
-    this.logChannelLabel = this.getSelectedChannel(selectedEntry);
+    this.logChannelLabel = getSelectedChannel(this.logChannelIndex, selectedEntry);
     const resolved = resolveSummaryMode(getSummaryModes(this.snapshot), this.summaryMode);
     this.summaryMode = this.lastManualSummaryMode ?? resolved;
-    this.updateView("snapshot");
+    this.updateView();
     this.queueLogRefresh();
     this.updateLogPolling();
   }
@@ -439,7 +416,7 @@ export class PanelApp {
           void this.controller.resume().then(() => {
             // Optimistically reflect resume immediately so the header updates.
             this.snapshot = { ...this.snapshot, paused: false };
-            this.updateView("resume");
+            this.updateView();
           });
         } else {
           void this.controller.forceRefresh();
@@ -460,7 +437,7 @@ export class PanelApp {
       if (lower === "d") {
         // Dismiss script banner manually.
         this.scriptBanner = undefined;
-        this.updateView("dismiss-banner");
+        this.updateView();
         i += 1;
         continue;
       }
@@ -502,18 +479,14 @@ export class PanelApp {
   private setLogViewMode(mode: "all" | "tests"): void {
     if (this.logViewMode === mode) return;
     this.logViewMode = mode;
-    this.updateView("log-view-mode-key");
+    this.updateView();
     this.queueLogRefresh();
     this.updateLogPolling();
   }
 
   private moveSelection(delta: number): void {
     const ordered = this.getRows();
-    const totalRows =
-      ordered.length +
-      (hasSummaryRow(this.snapshot) ? 1 : 0) +
-      getRowSummaries(this.snapshot).length;
-    const maxIndex = Math.max(0, totalRows - 1);
+    const maxIndex = this.maxRowIndex(ordered);
     if (maxIndex === 0 && this.selectedRowIndex === 0) {
       return;
     }
@@ -525,39 +498,23 @@ export class PanelApp {
     }
     this.selectedRowIndex = nextIndex;
     this.logViewMode = "all";
-    this.logChannelLabel = this.getSelectedChannel(ordered[this.selectedRowIndex]?.target);
-    this.updateView("selection");
+    this.logChannelLabel = getSelectedChannel(
+      this.logChannelIndex,
+      ordered[this.selectedRowIndex]?.target,
+    );
+    this.updateView();
     this.queueLogRefresh();
     this.updateLogPolling();
   }
 
-  private shouldShowLogs(_entry?: TargetPanelEntry): boolean {
-    // Always show the log section; tests benefit and idle targets show an explicit "(no logs)" message.
-    return true;
-  }
-
-  private syncLogChannelState(targets: TargetPanelEntry[]): void {
-    const next = syncLogChannelState(targets, this.logChannelIndex);
-    this.logChannelIndex.clear();
-    for (const [key, value] of next.entries()) {
-      this.logChannelIndex.set(key, value);
-    }
-  }
-
-  private getLogChannels(target: TargetPanelEntry | undefined): string[] {
-    return stateLogChannels(target);
-  }
-
-  private getSelectedChannel(target: TargetPanelEntry | undefined): string {
-    return stateSelectedChannel(this.logChannelIndex, target);
+  private maxRowIndex(rows: TargetRow[]): number {
+    const total =
+      rows.length + (hasSummaryRow(this.snapshot) ? 1 : 0) + getRowSummaries(this.snapshot).length;
+    return Math.max(0, total - 1);
   }
 
   private getCurrentRowTarget(): TargetPanelEntry | undefined {
-    const rows = this.getRows();
-    if (this.selectedRowIndex < 0 || this.selectedRowIndex >= rows.length) {
-      return undefined;
-    }
-    return rows[this.selectedRowIndex]?.target;
+    return this.getRows()[this.selectedRowIndex]?.target;
   }
 
   private shouldAttachBannerToSelected(
@@ -580,37 +537,27 @@ export class PanelApp {
     return rows;
   }
 
-  private updateView(_reason: string = "update"): void {
+  private updateView(): void {
     const width = this.terminal.columns || 80;
     const height = this.terminal.rows || 24;
     const entry = this.getCurrentRowTarget();
-    const shouldShowLogs = Boolean(entry && this.shouldShowLogs(entry));
+    const shouldShowLogs = Boolean(entry);
     const rows = this.getRows();
-    const activeScriptBanner =
-      this.scriptBanner && this.scriptBanner.expires > Date.now() ? this.scriptBanner : undefined;
-    if (this.scriptBanner && this.scriptBanner.expires <= Date.now()) {
-      this.scriptBanner = undefined;
-    }
-    const bannerAttachedToLogs =
-      activeScriptBanner &&
-      this.shouldAttachBannerToSelected(activeScriptBanner.targets, entry ?? undefined);
-    const scriptBannerText = activeScriptBanner
-      ? formatBannerWithCountdown(activeScriptBanner, Date.now())
-      : undefined;
+    const now = Date.now();
+    if (this.scriptBanner && this.scriptBanner.expires <= now) this.scriptBanner = undefined;
+    const banner = this.scriptBanner;
+    const onLogs = banner && this.shouldAttachBannerToSelected(banner.targets, entry);
 
     const viewState = buildPanelViewState({
       snapshot: this.snapshot,
       rows,
       selectedRowIndex: this.selectedRowIndex,
       logLines: this.logLines,
-      scriptBanner: bannerAttachedToLogs ? undefined : scriptBannerText,
+      scriptBanner: banner && !onLogs ? formatBannerWithCountdown(banner, now) : undefined,
       logViewMode: this.logViewMode,
       summaryMode: this.summaryMode,
       logChannelLabel: this.logChannelLabel,
-      logBanner:
-        activeScriptBanner && this.shouldAttachBannerToSelected(activeScriptBanner.targets, entry)
-          ? activeScriptBanner.text
-          : undefined,
+      logBanner: onLogs ? banner.text : undefined,
       width,
       height,
       shouldShowLogs,
@@ -628,13 +575,7 @@ export class PanelApp {
     if (headerText !== this.lastHeaderText || rowsChanged) {
       // Force a full repaint from the top to avoid stacked frames when the header changes.
       this.terminal.clearScreen();
-      const tuiAny = this.tui as any;
-      if (typeof tuiAny === "object") {
-        tuiAny.previousWidth = fittedViewState.width;
-        tuiAny.previousLines = [];
-        tuiAny.cursorRow = 0;
-      }
-      this.invalidateTuiCache();
+      this.invalidateTuiCache(true);
       this.lastHeaderText = headerText;
     }
     this.view.update(fittedViewState);
@@ -643,18 +584,13 @@ export class PanelApp {
     }
   }
 
-  /**
-   * pi-tui keeps a diff cache (previousWidth/previousLines). When layout changes significantly,
-   * force a full redraw to avoid stale lines or duplicate rows.
-   */
-  private invalidateTuiCache(): void {
-    if (!this.tui) return;
-    if (typeof (this.tui as any).previousWidth === "number") {
-      (this.tui as any).previousWidth = -1;
-    }
-    if (Array.isArray((this.tui as any).previousLines)) {
-      (this.tui as any).previousLines = [];
-    }
+  // TuiMainScreen diffs against the previous frame. Header repaints also reset the cursor.
+  private invalidateTuiCache(resetCursor = false): void {
+    Object.assign(this.tui, {
+      previousWidth: -1,
+      previousLines: [],
+      ...(resetCursor && { cursorRow: 0 }),
+    });
   }
 
   private queueLogRefresh(): void {
@@ -672,14 +608,14 @@ export class PanelApp {
 
   private async refreshLogs(): Promise<void> {
     const entry = this.getCurrentRowTarget();
-    if (!entry || !this.shouldShowLogs(entry)) {
+    if (!entry) {
       this.logLines = [];
       this.logChannelLabel = DEFAULT_LOG_CHANNEL;
-      this.updateView("logs-reset");
+      this.updateView();
       return;
     }
     try {
-      const channel = this.getSelectedChannel(entry);
+      const channel = getSelectedChannel(this.logChannelIndex, entry);
       const lines = await this.controller.getLogLines(entry.name, channel, LOG_FETCH_LIMIT);
       this.logChannelLabel = channel;
       this.logLines = this.logViewMode === "tests" ? filterTestLogs(lines) : lines;
@@ -689,7 +625,7 @@ export class PanelApp {
       this.logChannelLabel = DEFAULT_LOG_CHANNEL;
       this.logger.warn(`[Panel] Failed to read logs for ${entry.name}: ${message}`);
     }
-    this.updateView("logs");
+    this.updateView();
   }
 
   private updateLogPolling(): void {
@@ -740,28 +676,28 @@ export class PanelApp {
           : (safeIdx - 1 + modes.length) % modes.length;
       this.summaryMode = modes[nextIdx]?.key ?? modes[0].key;
       this.lastManualSummaryMode = this.summaryMode;
-      this.updateView("summary-mode");
+      this.updateView();
       return;
     }
 
     // Toggle logs when not on summary.
     const entry = this.getCurrentRowTarget();
-    if (!entry || !this.shouldShowLogs(entry)) {
+    if (!entry) {
       return;
     }
 
-    const channels = this.getLogChannels(entry);
+    const channels = getLogChannels(entry);
     if (channels.length > 1) {
       const currentIdx = this.logChannelIndex.get(entry.name) ?? 0;
       const nextIdx = cycleChannelIndex(channels, currentIdx, direction);
       this.logChannelIndex.set(entry.name, nextIdx);
       this.logChannelLabel = channels[nextIdx];
-      this.updateView("log-channel");
+      this.updateView();
     } else {
       // Single channel: keep legacy build/test filtering behaviour for users that expect it.
       const nextView = this.logViewMode === "all" ? "tests" : "all";
       this.logViewMode = nextView;
-      this.updateView("log-view-mode");
+      this.updateView();
     }
     this.queueLogRefresh();
     this.updateLogPolling();
@@ -817,12 +753,6 @@ export class PanelApp {
   }
 }
 
-function createWordWrappedMarkdown(): Markdown {
-  const markdown = new Markdown("", 0, 0, getPanelMarkdownTheme(), getPanelMarkdownDefaultStyle());
-  enableMarkdownWordWrap(markdown);
-  return markdown;
-}
-
 function getPanelMarkdownTheme(): MarkdownTheme {
   return {
     heading: colors.header,
@@ -842,46 +772,8 @@ function getPanelMarkdownTheme(): MarkdownTheme {
   };
 }
 
-function getPanelMarkdownDefaultStyle(): DefaultTextStyle {
-  return {
-    color: colors.text,
-  };
-}
-
-function enableMarkdownWordWrap(markdown: Markdown): void {
-  // TODO: Upstream a proper word-wrapping option to @earendil-works/pi-tui's Markdown component.
-
-  const patchTarget = markdown as unknown as {
-    wrapLine?: (line: string, width: number) => string[];
-    wrapSingleLine?: (line: string, width: number) => string[];
-  };
-
-  // Override both wrap helpers with wrap-ansi so we get word-aware wrapping even for colored lines.
-  const wrap = (line: string, width: number): string[] => {
-    if (line === undefined || line === null) {
-      return [""];
-    }
-    const segments = line.split("\n");
-    const result: string[] = [];
-    for (const segment of segments) {
-      if (segment === "") {
-        result.push("");
-        continue;
-      }
-      const wrapped = wrapAnsi(segment, Math.max(1, width), {
-        hard: false,
-        trim: false,
-      });
-      result.push(...wrapped.split("\n"));
-    }
-    return result.length > 0 ? result : [""];
-  };
-  patchTarget.wrapLine = wrap;
-  patchTarget.wrapSingleLine = wrap;
-}
-
 function formatBannerWithCountdown(
-  banner: { text: string; expires: number; created: number; durationMs: number },
+  banner: { text: string; expires: number; durationMs: number },
   now: number,
 ): string {
   const remainingMs = Math.max(0, banner.expires - now);

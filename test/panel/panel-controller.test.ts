@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { Logger } from "../../src/logger.js";
 import { StatusPanelController } from "../../src/panel/panel-controller.js";
 
+import * as scripts from "../../src/panel/script-runner.js";
+
 const noopLogger: Logger = {
   info: () => {},
   error: () => {},
@@ -37,7 +39,7 @@ describe("StatusPanelController", () => {
       logger: noopLogger,
     });
 
-    vi.spyOn(controller as any, "runStatusScript").mockResolvedValue({
+    vi.spyOn(scripts, "runStatusScript").mockResolvedValue({
       label: "Typecheck",
       lines: ["Typecheck failed"],
       targets: undefined,
@@ -47,7 +49,7 @@ describe("StatusPanelController", () => {
       maxLines: 6,
     });
 
-    await (controller as any).refreshStatusScripts(true);
+    await controller["refreshStatusScripts"](true);
 
     const summary = controller.getSnapshot().summary;
     expect(summary.scriptFailures).toBe(1);

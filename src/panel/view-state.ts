@@ -109,23 +109,39 @@ export const buildPanelViewState = (input: BuildViewStateInput): PanelViewState 
     width,
   );
 
-  const logDisplayLimit = computeLogDisplayLimit({
-    width,
-    height,
-    snapshot,
-    summaryModes,
-    summaryInfo,
-    controlsLine,
+  const headerText = formatHeader(snapshot, width);
+  const summaryLabel = getSummaryLabel(summaryModes, resolvedSummaryMode);
+  const rowSummariesWithSelection = rowSummaries.map((row, idx) => ({
+    ...row,
+    selected: selectedRowIndex === customStart + idx,
+  }));
+  const scriptsSplit = splitStatusScripts(snapshot.statusScripts ?? []);
+  const targetsText = formatTargets(
+    rows,
     selectedRowIndex,
-    summaryMode: resolvedSummaryMode,
-    summaryIndex,
-    rowSummaries,
-    logOverheadLines,
-    logBanner,
-    scriptBanner,
-  });
-  const logLimit = Math.max(0, logDisplayLimit);
+    scriptsSplit.scriptsByTarget,
+    width,
+    summaryLabel ? { label: summaryLabel, selected: viewingSummary } : undefined,
+    rowSummariesWithSelection,
+    summaryModes,
+    resolvedSummaryMode,
+    snapshot,
+    scriptsSplit.globalScripts,
+  );
+  const globalScriptsText = scriptBanner ?? "";
+  const footerText = formatFooter(controlsLine, width);
 
+  const nonLogLines =
+    countWrappedLines(headerText, width) +
+    1 + // spacer
+    countWrappedLines(targetsText, width) +
+    countWrappedLines(globalScriptsText, width) +
+    summaryInfo.totalLines +
+    countWrappedLines(footerText, width);
+
+  const bannerLines = logBanner ? countWrappedLines(logBanner, width) : 0;
+
+  const logLimit = Math.max(0, height - nonLogLines - logOverheadLines - bannerLines);
   const clippedLogs = shouldShowLogs && logLimit > 0 ? logLines.slice(-logLimit) : [];
 
   return {
@@ -138,7 +154,7 @@ export const buildPanelViewState = (input: BuildViewStateInput): PanelViewState 
     shouldShowLogs,
     controlsLine,
     width,
-    summaryRowLabel: getSummaryLabel(summaryModes, resolvedSummaryMode),
+    summaryRowLabel: summaryLabel,
     summarySelected: viewingSummary,
     summaryModes,
     activeSummaryKey: resolvedSummaryMode,
@@ -151,76 +167,6 @@ export const buildPanelViewState = (input: BuildViewStateInput): PanelViewState 
     summaryMode: resolvedSummaryMode,
   };
 };
-
-function computeLogDisplayLimit({
-  width,
-  height,
-  snapshot,
-  summaryModes,
-  summaryInfo,
-  controlsLine,
-  selectedRowIndex,
-  summaryMode,
-  summaryIndex,
-  rowSummaries,
-  logOverheadLines,
-  logBanner,
-  scriptBanner,
-}: {
-  width: number;
-  height: number;
-  snapshot: PanelSnapshot;
-  summaryModes: SummaryModeOption[];
-  summaryInfo: SummaryRenderInfo;
-  controlsLine: string;
-  selectedRowIndex: number;
-  summaryMode: string;
-  summaryIndex: number | null;
-  rowSummaries: PanelSummaryScriptResult[];
-  logOverheadLines: number;
-  logBanner?: string;
-  scriptBanner?: string;
-}): number {
-  const rows = buildTargetRows(snapshot.targets);
-  const headerText = formatHeader(snapshot, width);
-  const summaryLabel = getSummaryLabel(summaryModes, summaryMode);
-  const customStart = rows.length + (summaryIndex !== null ? 1 : 0);
-  const rowSummariesWithSelection = rowSummaries.map((row, idx) => ({
-    ...row,
-    selected: selectedRowIndex === customStart + idx,
-  }));
-  const scriptsSplit = splitStatusScripts(snapshot.statusScripts ?? []);
-  const targetsText = formatTargets(
-    rows,
-    selectedRowIndex,
-    scriptsSplit.scriptsByTarget,
-    width,
-    summaryLabel ? { label: summaryLabel, selected: selectedRowIndex === summaryIndex } : undefined,
-    rowSummariesWithSelection,
-    summaryModes,
-    summaryMode,
-    snapshot,
-    scriptsSplit.globalScripts,
-  );
-  const globalScriptsText = scriptBanner ?? "";
-  const footerText = formatFooter(controlsLine, width); // Always render as the last block.
-
-  const nonLogLines =
-    countWrappedLines(headerText, width) +
-    1 + // spacer
-    countWrappedLines(targetsText, width) +
-    countWrappedLines(globalScriptsText, width) +
-    summaryInfo.totalLines +
-    countWrappedLines(footerText, width);
-
-  const bannerLines = logBanner ? countWrappedLines(logBanner, width) : 0;
-
-  const remaining = height - nonLogLines;
-  if (remaining <= logOverheadLines + bannerLines) {
-    return 0;
-  }
-  return Math.max(0, remaining - logOverheadLines - bannerLines);
-}
 
 function computeSummaryLines(
   snapshot: PanelSnapshot,

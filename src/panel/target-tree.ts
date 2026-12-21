@@ -15,17 +15,16 @@ export interface TargetRow {
 export const buildTargetRows = (targets: TargetPanelEntry[]): TargetRow[] => {
   // The tree is intentionally shallow: group header (depth 0) -> children (depth 1).
   // We keep breadth-first ordering by first appearance to match user expectations.
-  type Bucket = { header?: TargetPanelEntry; children: TargetPanelEntry[]; order: number };
+  type Bucket = { header?: TargetPanelEntry; children: TargetPanelEntry[] };
   const groups = new Map<string, Bucket>();
   const standalone: TargetPanelEntry[] = [];
   const headerCandidates = new Map<string, TargetPanelEntry>();
   const usedHeaders = new Set<string>();
-  let order = 0;
 
   const touchBucket = (group: string): Bucket => {
     const existing = groups.get(group);
     if (existing) return existing;
-    const bucket: Bucket = { header: undefined, children: [], order: order++ };
+    const bucket: Bucket = { children: [] };
     groups.set(group, bucket);
     return bucket;
   };
@@ -69,22 +68,18 @@ export const buildTargetRows = (targets: TargetPanelEntry[]): TargetRow[] => {
   });
 
   // Emit grouped targets in first-seen order.
-  Array.from(groups.entries())
-    .sort((a, b) => a[1].order - b[1].order)
-    .forEach(([, bucket]) => {
-      const header = bucket.header ?? bucket.children[0];
-      if (header) {
-        rows.push({ target: header, depth: 0, connector: "root" });
-      }
-      const children = header
-        ? bucket.children.filter((child) => child !== header)
-        : bucket.children;
-      children.forEach((child, idx) => {
-        const connector: TargetRowConnector =
-          children.length === 1 ? "single" : idx === children.length - 1 ? "last" : "middle";
-        rows.push({ target: child, depth: 1, connector });
-      });
+  for (const bucket of groups.values()) {
+    const header = bucket.header ?? bucket.children[0];
+    if (header) {
+      rows.push({ target: header, depth: 0, connector: "root" });
+    }
+    const children = header ? bucket.children.filter((child) => child !== header) : bucket.children;
+    children.forEach((child, idx) => {
+      const connector: TargetRowConnector =
+        children.length === 1 ? "single" : idx === children.length - 1 ? "last" : "middle";
+      rows.push({ target: child, depth: 1, connector });
     });
+  }
 
   return rows;
 };

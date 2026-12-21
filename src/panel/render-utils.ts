@@ -77,7 +77,7 @@ export function formatHeader(snapshot: PanelSnapshot, width?: number): string {
       : mode === "compact"
         ? colors.muted(" · ")
         : colors.muted(" | ");
-  const upstreamBadge = formatUpstreamBadge(snapshot.git, mode);
+  const upstreamBadge = formatUpstreamBadge(snapshot.git, mode, submoduleLabel);
   const branchSegments = [
     `${colors.muted(branchLabel)} ${colors.text(branch)}`,
     upstreamBadge,
@@ -93,7 +93,6 @@ export function formatHeader(snapshot: PanelSnapshot, width?: number): string {
   const branchLine = branchSegments.join(separator);
 
   const summaryLine = formatSummary(snapshot, mode);
-  // Order: project → branch/git → summary
   const lines = [projectLine, branchLine, summaryLine];
 
   const wrappedLines = lines.flatMap((line) =>
@@ -146,27 +145,19 @@ function formatSummary(snapshot: PanelSnapshot, mode: HeaderMode = "full"): stri
       ? colors.warning(`${snapshot.summary.building} building`)
       : undefined;
 
-  if (mode === "narrow") {
-    const parts = [buildingText, failureText, daemonText].filter(Boolean);
-    return parts.join(" · ");
-  }
-
   const parts = [buildingText, failureText, daemonText].filter(Boolean);
   const summary = parts.join(" · ");
   return `${summary}${daemonSuffix ? ` ${daemonSuffix}` : ""}`;
 }
 
-function formatUpstreamBadge(git: PanelSnapshot["git"], mode: HeaderMode): string | undefined {
+function formatUpstreamBadge(
+  git: PanelSnapshot["git"],
+  mode: HeaderMode,
+  submoduleLabel?: string,
+): string | undefined {
   const ahead = git.ahead ?? 0;
   const behind = git.behind ?? 0;
   const separator = mode === "narrow" ? " " : " · ";
-  const submoduleLabel = git.isSubmodule
-    ? colors.warning(
-        git.superprojectRoot
-          ? `submodule of ${git.superprojectRoot.replace(homedir(), "~")}`
-          : "submodule",
-      )
-    : undefined;
   if (ahead === 0 && behind === 0) {
     const parts = [colors.success("✓ up to date")];
     if (submoduleLabel) {
@@ -199,33 +190,18 @@ function highlightHotkey(label: string): string {
   return `${hot}${rest}`;
 }
 
-function shortcut(label: string): string {
-  return highlightHotkey(label);
-}
-
-function shortcutWord(word: string): string {
-  return highlightHotkey(word);
-}
-
 export function renderControlsLine(width: number, paused: boolean, running: boolean): string {
-  const items: string[] = [`${shortcut("↑/↓")} move`, `${shortcut("←/→")} cycle logs`];
-
-  if (running) {
-    if (paused) {
-      items.push(shortcutWord("resume"));
-    } else {
-      items.push(shortcutWord("pause"));
-      items.push(shortcutWord("refresh"));
-    }
-    items.push(shortcutWord("stop"));
-  } else {
-    items.push(shortcutWord("start"));
-    items.push(shortcutWord("refresh"));
-  }
-
-  items.push(shortcutWord("quit"));
-
-  const base = items.join(" · ");
+  const actions = !running
+    ? ["start", "refresh"]
+    : paused
+      ? ["resume", "stop"]
+      : ["pause", "refresh", "stop"];
+  const base = [
+    `${highlightHotkey("↑/↓")} move`,
+    `${highlightHotkey("←/→")} cycle logs`,
+    ...actions.map(highlightHotkey),
+    highlightHotkey("quit"),
+  ].join(" · ");
   const visible = visibleWidth(base);
   if (visible <= width) return base;
   return truncateVisible(base, width);
@@ -300,11 +276,9 @@ export function formatTargets(
     const rowLine = `${pad(`${targetName}${enabledLabel}`, targetCol)}${pad(statusDetails, statusCol)}`;
     lines.push(rowLine);
 
-    const scriptLines =
-      scriptsByTarget
-        .get(entry.name)
-        ?.flatMap((script) => formatScriptLines(script, "  ", width)) ?? [];
-    lines.push(...scriptLines);
+    for (const script of scripts) {
+      lines.push(...formatScriptLines(script, "  ", width));
+    }
 
     entry.status.postBuild?.forEach((result) => {
       const postColor = postBuildColor(result.status);
@@ -509,87 +483,11 @@ function formatStatusDetails(
   timePart: string,
   durationPart: string,
 ): string {
-  const join = (parts: string[]) => parts.filter(Boolean).join(" ");
-  const candidates: string[][] = [];
-
-  const full = [badge, timePart, durationPart].filter(Boolean);
-  if (full.length) {
-    candidates.push(full);
-  }
-
-  const withoutDuration = [badge, timePart].filter(Boolean);
-  if (durationPart && withoutDuration.length) {
-    candidates.push(withoutDuration);
-  }
-
-  if (withoutDuration.length > 0 || full.length > 0) {
-    candidates.push([badge]);
-  }
-
-  for (const parts of candidates) {
-    const joined = join(parts);
-    if (visibleWidth(joined) <= maxWidth) {
-      return joined;
-    }
-  }
-
-  return truncateVisible(badge, maxWidth);
-}
-
-export function formatProgress(
-  progress: import("../types.js").BuildProgress,
-  maxWidth: number,
-): string | null {
-  let { percent, current, total, label } = progress;
-  if (!Number.isFinite(percent) || percent >= 100 || percent < 0) return null;
-  // Round for display so the width math stays predictable.
-  percent = Math.max(0, Math.min(99, Math.round(percent)));
-  const percentText = `${percent}%`;
-  const countText = Number.isFinite(current) && Number.isFinite(total) ? `${current}/${total}` : "";
-  const labelText = label ? ` ${label}` : "";
-
-  // Reserve space for fixed parts; whatever remains is the bar width.
-  const reserved =
-    percentText.length +
-    (countText ? 1 + countText.length : 0) + // space + count
-    (labelText ? labelText.length : 0) +
-    4; // spaces + brackets
-  const barWidth = Math.max(4, Math.min(24, maxWidth - reserved));
-  const bar = progressBar(percent, barWidth);
-  const parts = [percentText, bar];
-  if (countText) parts.push(countText);
-  if (labelText) parts.push(labelText.trim());
-  const text = parts.join(" ");
-  // Avoid truncating mid-ANSI: if it won't fit, drop the label first, then count.
-  if (visibleWidth(text) > maxWidth) {
-    const noLabel = parts.slice(0, labelText ? -1 : parts.length).join(" ");
-    if (visibleWidth(noLabel) <= maxWidth) return noLabel;
-    if (countText) {
-      const stripped = [percentText, bar].join(" ");
-      return visibleWidth(stripped) <= maxWidth ? stripped : percentText;
-    }
-  }
-  return text;
-}
-
-export function progressBar(percent: number, width: number): string {
-  const filled = Math.round((percent / 100) * width);
-  const clamped = Math.max(0, Math.min(width, filled));
-  const empty = Math.max(0, width - clamped);
-  // Prefer CLI-style blocks; fall back to ASCII if the terminal/font mangles them.
-  const preferAscii = process.env.POLTERGEIST_ASCII_BAR === "1";
-  const filledChar = preferAscii ? "=" : "█";
-  const emptyChar = preferAscii ? "-" : "░";
-  const bodyRaw = colors.accent(filledChar.repeat(clamped)) + colors.muted(emptyChar.repeat(empty));
-  const bar = colors.muted("[") + bodyRaw + colors.muted("]");
-
-  // Auto-fallback: if the rendered width loses glyphs, retry with ASCII.
-  if (!preferAscii && visibleWidth(stripAnsiCodes(bar)) !== visibleWidth(bar)) {
-    const asciiBody = colors.accent("=".repeat(clamped)) + colors.muted("-".repeat(empty));
-    return colors.muted("[") + asciiBody + colors.muted("]");
-  }
-
-  return bar;
+  const full = [badge, timePart, durationPart].filter(Boolean).join(" ");
+  if (visibleWidth(full) <= maxWidth) return full;
+  const timed = [badge, timePart].filter(Boolean).join(" ");
+  if (visibleWidth(timed) <= maxWidth) return timed;
+  return visibleWidth(badge) <= maxWidth ? badge : truncateVisible(badge, maxWidth);
 }
 
 function formatStatusBadge(
@@ -735,19 +633,10 @@ export function formatScriptLines(
     script.label.toLowerCase() === "tests" ||
     hideLabelForSwiftLintSuccess;
 
-  if (normalizedLines.length === 0) {
-    const line = `${scriptColor(`${prefix}${hideLabel ? "" : `${script.label}: `}(no output)`)}`;
-    return wrapAnsi(line, Math.max(1, width), {
-      hard: false,
-      trim: false,
-    }).split("\n");
-  }
+  const label = hideLabel ? "" : `${script.label}: `;
+  if (normalizedLines.length === 0) normalizedLines.push("(no output)");
   const block = normalizedLines
-    .map((line, index) =>
-      index === 0
-        ? `${scriptColor(`${prefix}${hideLabel ? "" : `${script.label}: `}${line}`)}`
-        : `${scriptColor(`${prefix}  ${line}`)}`,
-    )
+    .map((line, index) => scriptColor(`${prefix}${index === 0 ? label : "  "}${line}`))
     .join("\n");
   return wrapAnsi(block, Math.max(1, width), { hard: false, trim: false }).split("\n");
 }

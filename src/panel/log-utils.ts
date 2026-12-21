@@ -13,11 +13,6 @@ export function filterTestLogs(lines: string[]): string[] {
   return filtered.length > 0 ? filtered : lines;
 }
 
-export function filterBuildLogs(lines: string[]): string[] {
-  const filtered = lines.filter((line) => !TEST_LOG_PATTERN.test(line));
-  return filtered.length > 0 ? filtered : lines;
-}
-
 export function formatLogs(
   entry: TargetPanelEntry | undefined,
   channel: string,
@@ -50,7 +45,7 @@ export function formatLogs(
   const content =
     limited.length > 0
       ? limited.map((line) => colors.accent(line)).join("\n")
-      : colors.muted(centerText("(no logs)", Math.max(1, width - 2))); // Keep empty state visually balanced.
+      : colors.muted(centerText("(no logs)", Math.max(1, width - 2)));
   const bannerBlock = banner ? `${colors.failure(banner)}\n` : "";
   return `\n${header}\n${bannerBlock}${divider}\n${content}`;
 }
