@@ -5,9 +5,13 @@ import { resolve as resolvePath } from "path";
 
 import type { Target } from "../types.js";
 import { poltergeistMessage } from "../utils/ghost.js";
-import { type LaunchInfo, LaunchPreparationError, prepareLaunchInfo } from "../utils/launch.js";
+import {
+  type LaunchInfo,
+  launchInfoForPath,
+  LaunchPreparationError,
+  prepareLaunchInfo,
+} from "../utils/launch.js";
 import { isBinaryFresh, resolveBinaryPath } from "./binaries.js";
-import { getTimeAgo } from "./time.js";
 
 // Node sets `code` to null when the child dies from a signal. Match
 // ChildProcessRunner: 128 + signal number, or 1 when no signal is named.
@@ -71,52 +75,24 @@ export async function executeStaleWithWarning(
     chalk.green(poltergeistMessage("success", `Running binary: ${targetName} (${freshnessLabel})`)),
   );
 
-  return new Promise((resolve) => {
-    let command: string;
-    let commandArgs: string[];
+  return runBinary(targetName, projectRoot, launchInfoForPath(binaryPath, args));
+}
 
-    const ext = binaryPath?.toLowerCase();
-    if (ext?.endsWith(".js") || ext?.endsWith(".mjs")) {
-      command = "node";
-      commandArgs = [binaryPath, ...args];
-    } else if (ext?.endsWith(".py")) {
-      command = "python";
-      commandArgs = [binaryPath, ...args];
-    } else if (ext?.endsWith(".sh")) {
-      command = "sh";
-      commandArgs = [binaryPath, ...args];
-    } else {
-      command = binaryPath;
-      commandArgs = args;
+export function prepareTargetLaunch(
+  target: Target,
+  projectRoot: string,
+  args: string[],
+): LaunchInfo | undefined {
+  try {
+    return prepareLaunchInfo(target, projectRoot, args);
+  } catch (error) {
+    if (!(error instanceof LaunchPreparationError)) throw error;
+    console.error(chalk.red(poltergeistMessage("error", error.message)));
+    if (error.code === "BINARY_NOT_FOUND") {
+      console.error(chalk.yellow("   Try running: poltergeist start"));
     }
-
-    const child = spawn(command, commandArgs, {
-      stdio: "inherit",
-      cwd: projectRoot,
-    });
-
-    child.on("error", (error: Error) => {
-      console.error(chalk.red(poltergeistMessage("error", `Failed to execute ${targetName}:`)));
-      console.error(chalk.red(`   ${error.message}`));
-
-      if (error.message.includes("ENOENT")) {
-        console.error(chalk.yellow("   Tips:"));
-        console.error("   • Check if the binary exists and is executable");
-        console.error("   • Try running: poltergeist start");
-        console.error("   • Verify the output path in your configuration");
-      } else if (error.message.includes("EACCES")) {
-        console.error(chalk.yellow("   Permission denied:"));
-        console.error(`   • Run: chmod +x ${binaryPath}`);
-        console.error("   • Check file permissions");
-      }
-
-      resolve(1);
-    });
-
-    child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
-      resolve(childExitStatus(code, signal));
-    });
-  });
+    return undefined;
+  }
 }
 
 export function executeTarget(
@@ -125,100 +101,40 @@ export function executeTarget(
   args: string[],
   options: { verbose: boolean },
 ): Promise<number> {
-  let launchInfo: LaunchInfo;
-  try {
-    launchInfo = prepareLaunchInfo(target, projectRoot, args);
-  } catch (error) {
-    if (error instanceof LaunchPreparationError) {
-      if (error.code === "NO_OUTPUT_PATH") {
-        console.error(
-          chalk.red(
-            poltergeistMessage(
-              "error",
-              `Target '${error.targetName}' does not have an output path`,
-            ),
-          ),
-        );
-      } else {
-        console.error(
-          chalk.red(
-            poltergeistMessage("error", `Binary not found: ${error.binaryPath ?? "<unknown>"}`),
-          ),
-        );
-        console.error(chalk.yellow("   Try running: poltergeist start"));
-      }
-      return Promise.resolve(1);
-    }
-    throw error;
+  const launch = prepareTargetLaunch(target, projectRoot, args);
+  if (!launch) return Promise.resolve(1);
+  if (options.verbose) {
+    console.log(chalk.green(poltergeistMessage("success", `Running fresh binary: ${target.name}`)));
   }
+  return runBinary(target.name, projectRoot, launch);
+}
 
+function runBinary(targetName: string, projectRoot: string, launch: LaunchInfo): Promise<number> {
   return new Promise((resolve) => {
-    if (options.verbose) {
-      console.log(
-        chalk.green(poltergeistMessage("success", `Running fresh binary: ${target.name}`)),
-      );
-    }
-
-    const child = spawn(launchInfo.command, launchInfo.commandArgs, {
+    const child = spawn(launch.command, launch.commandArgs, {
       stdio: "inherit",
       cwd: projectRoot,
     });
-
-    child.on("error", (error: Error) => {
-      console.error(chalk.red(poltergeistMessage("error", `Failed to execute ${target.name}:`)));
-      console.error(chalk.red(`   ${error.message}`));
-
-      if (error.message.includes("ENOENT")) {
-        console.error(chalk.yellow("   Tips:"));
-        console.error("   • Check if the binary exists and is executable");
-        console.error("   • Try running: poltergeist start");
-        console.error("   • Verify the output path in your configuration");
-      } else if (error.message.includes("EACCES")) {
-        console.error(chalk.yellow("   Permission denied:"));
-        console.error(`   • Run: chmod +x ${launchInfo.binaryPath}`);
-        console.error("   • Check file permissions");
-      }
-
+    child.on("error", (error) => {
+      reportLaunchError(targetName, launch.binaryPath, error);
       resolve(1);
     });
-
-    child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
-      resolve(childExitStatus(code, signal));
-    });
+    child.on("exit", (code, signal) => resolve(childExitStatus(code, signal)));
   });
 }
 
-export function summarizeFailureOutput(
-  state: PoltergeistStateWithError,
-  opts: { verbose: boolean },
-): void {
-  if (state.lastBuildError) {
-    const { exitCode, errorOutput, timestamp } = state.lastBuildError;
-    const timeAgo = timestamp ? getTimeAgo(new Date(timestamp)) : "at an unknown time";
-    console.error(chalk.gray(`   Failed ${timeAgo} with exit code ${exitCode}`));
+export function reportLaunchError(targetName: string, binaryPath: string, error: Error): void {
+  console.error(chalk.red(poltergeistMessage("error", `Failed to execute ${targetName}:`)));
+  console.error(chalk.red(`   ${error.message}`));
 
-    if (errorOutput && errorOutput.length > 0) {
-      errorOutput.slice(-3).forEach((line: string) => {
-        console.error(chalk.gray(`     ${line}`));
-      });
-    }
-  } else if (state.lastBuild?.errorSummary) {
-    console.error(chalk.red(`   Error: ${state.lastBuild.errorSummary}`));
-  }
-
-  if (opts.verbose && state.lastBuild?.gitHash) {
-    console.error(chalk.gray(`   Git hash: ${state.lastBuild.gitHash}`));
+  if (error.message.includes("ENOENT")) {
+    console.error(chalk.yellow("   Tips:"));
+    console.error("   • Check if the binary exists and is executable");
+    console.error("   • Try running: poltergeist start");
+    console.error("   • Verify the output path in your configuration");
+  } else if (error.message.includes("EACCES")) {
+    console.error(chalk.yellow("   Permission denied:"));
+    console.error(`   • Run: chmod +x ${binaryPath}`);
+    console.error("   • Check file permissions");
   }
 }
-
-type PoltergeistStateWithError = {
-  lastBuildError?: {
-    exitCode?: number;
-    errorOutput?: string[];
-    timestamp?: string;
-  };
-  lastBuild?: {
-    errorSummary?: string;
-    gitHash?: string;
-  };
-};

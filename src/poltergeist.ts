@@ -26,7 +26,6 @@ import { ExecutableRunner } from "./runners/executable-runner.js";
 import { outputForBuild, targetForBuild } from "./core/build-context.js";
 import { isPoltergeistState, type PoltergeistState, StateManager } from "./state.js";
 import type {
-  BuildRequest,
   BuildSchedulingConfig,
   BuildStatus,
   ExecutableTarget,
@@ -49,14 +48,12 @@ export class Poltergeist {
   private config: PoltergeistConfig;
   private projectRoot: string;
   private configPath?: string;
-  private deps: PoltergeistDependencies;
   private logger: Logger;
   private stateManager: IStateManager;
   private processManager: ProcessManager;
   private watchman?: IWatchmanClient;
   private notifier?: BuildNotifier;
-  // Share notifier instance for tests (avoid drift between injected and internal)
-  private sharedNotifier?: BuildNotifier;
+  private readonly injectedNotifier?: BuildNotifier;
   private builderFactory: IBuilderFactory;
   private watchmanConfigManager: IWatchmanConfigManager;
   private targetStates: Map<string, TargetState> = new Map();
@@ -67,9 +64,9 @@ export class Poltergeist {
   private buildQueue?: IntelligentBuildQueue;
   private priorityEngine?: PriorityEngine;
   private buildSchedulingConfig: BuildSchedulingConfig;
-  private buildQueueHooks: Array<
-    (result: BuildStatus, request: BuildRequest) => void | Promise<void>
-  > = [];
+  private readonly initialBuildListeners = new Set<
+    (queue: IntelligentBuildQueue, name: string, result: BuildStatus) => void
+  >();
   private watchService?: WatchService;
   private buildCoordinator?: BuildCoordinator;
   private reloadTail: Promise<void> = Promise.resolve();
@@ -82,7 +79,6 @@ export class Poltergeist {
   private pausePoll?: NodeJS.Timeout;
   private lastPausedLog?: number;
   private lastChangedFiles: Map<string, string[]> = new Map();
-  private readonly originalNotifier?: BuildNotifier;
 
   constructor(
     config: PoltergeistConfig,
@@ -94,22 +90,11 @@ export class Poltergeist {
     this.config = config;
     this.projectRoot = projectRoot;
     this.configPath = configPath;
-    this.deps = deps;
     this.logger = logger;
-
-    this.originalNotifier = deps.notifier;
-
-    if (this.deps?.notifier) {
-      this.notifier = this.deps.notifier;
-      this.sharedNotifier = this.deps.notifier;
-      this.deps.notifier = this.notifier;
-    }
-
-    // Use injected dependencies
     this.stateManager = deps.stateManager;
     this.builderFactory = deps.builderFactory;
     this.notifier = deps.notifier;
-    this.sharedNotifier = deps.notifier;
+    this.injectedNotifier = deps.notifier;
     this.watchman = deps.watchmanClient;
     this.watchmanConfigManager =
       deps.watchmanConfigManager || new WatchmanConfigManager(projectRoot, logger);
@@ -163,25 +148,6 @@ export class Poltergeist {
         }
 
         await this.buildCoordinator?.buildTarget(name, this.targetStates);
-
-        // Ensure injected notifier (used by tests or custom hosts) always receives the build result.
-        if (
-          this.deps?.notifier &&
-          BuildStatusManager.isSuccess(this.targetStates.get(name)?.lastBuild ?? "")
-        ) {
-          const last = this.targetStates.get(name)?.lastBuild;
-          if (last) {
-            const message = BuildStatusManager.formatNotificationMessage(
-              last,
-              outputForBuild(last, () => state.builder.getOutputInfo?.()),
-            );
-            await this.deps.notifier.notifyBuildComplete(
-              `${name} Built`,
-              message,
-              state.target.icon,
-            );
-          }
-        }
       },
     });
 
@@ -221,19 +187,8 @@ export class Poltergeist {
     this.stateManager.startHeartbeat();
     await this.setupWatchmanConfig();
 
-    // Prefer the injected notifier so tests and consumers share the same instance.
-    if (this.originalNotifier) {
-      this.notifier = this.originalNotifier;
-      this.sharedNotifier = this.originalNotifier;
-    }
-
     this.initializeNotifierIfNeeded();
-    // In tests, prefer the injected notifier instance so spies see notifications.
-    if (process.env.VITEST && this.deps?.notifier) {
-      this.notifier = this.deps.notifier;
-      this.sharedNotifier = this.deps.notifier;
-    }
-    this.initializeBuildQueue();
+    this.buildQueue ??= this.createBuildQueue();
 
     const targetsToWatch = this.getTargetsToWatch(targetName);
     this.logTargetsToWatch(targetsToWatch.length);
@@ -311,53 +266,25 @@ export class Poltergeist {
       successSound: this.config.notifications?.successSound,
       failureSound: this.config.notifications?.failureSound,
     });
-    this.sharedNotifier = this.notifier;
   }
 
-  private initializeBuildQueue(): void {
-    if (
-      !this.buildSchedulingConfig.prioritization.enabled ||
-      !this.priorityEngine ||
-      this.buildQueue
-    ) {
-      return;
-    }
-    const QueueCtor: any = IntelligentBuildQueue;
+  private createBuildQueue(): IntelligentBuildQueue | undefined {
+    if (!this.priorityEngine) return undefined;
 
-    const isMockFn = typeof (QueueCtor as { mock?: unknown }).mock === "object";
-
-    if (isMockFn) {
-      this.buildQueue = QueueCtor(
-        this.buildSchedulingConfig,
-        this.logger,
-        this.priorityEngine,
-        this.notifier,
-        async (result: BuildStatus, request: BuildRequest) => {
-          await this.handleQueuedBuildResult(result, request);
-          for (const hook of this.buildQueueHooks) {
-            await hook(result, request);
-          }
-        },
-      );
-      return;
-    }
-
-    this.buildQueue = new QueueCtor(
+    // Poltergeist owns notifications so retired builders cannot notify a replacement target.
+    const queue: IntelligentBuildQueue = new IntelligentBuildQueue(
       this.buildSchedulingConfig,
       this.logger,
       this.priorityEngine,
-      this.notifier,
-      async (result: BuildStatus, request: BuildRequest) => {
+      undefined,
+      async (result, request) => {
         await this.handleQueuedBuildResult(result, request);
-        for (const hook of this.buildQueueHooks) {
-          await hook(result, request);
+        for (const listener of this.initialBuildListeners) {
+          listener(queue, request.target.name, result);
         }
       },
     );
-    // Ensure tests see same notifier ref
-    if (this.sharedNotifier && this.notifier !== this.sharedNotifier) {
-      this.sharedNotifier = this.notifier;
-    }
+    return queue;
   }
 
   private logTargetsToWatch(count: number): void {
@@ -383,14 +310,11 @@ export class Poltergeist {
   }
 
   private refreshBuildCoordinator(): void {
-    const notifier = this.deps?.notifier ?? this.sharedNotifier ?? this.notifier;
     this.buildCoordinator = new BuildCoordinator({
       projectRoot: this.projectRoot,
       logger: this.logger,
       stateManager: this.stateManager,
-      notifier,
-      depsNotifier: notifier,
-      fallbackNotifier: notifier,
+      notifier: this.notifier,
     });
   }
 
@@ -644,103 +568,61 @@ export class Poltergeist {
       }
     }
 
-    const activeNotifier = this.sharedNotifier ?? this.notifier ?? this.deps?.notifier;
-
     if (BuildStatusManager.isSuccess(result)) {
       state.postBuildRunner?.onBuildResult("success");
-      const notifierSet = new Set(
-        [activeNotifier, this.deps?.notifier].filter(Boolean) as BuildNotifier[],
-      );
-      const message = BuildStatusManager.formatNotificationMessage(
-        result,
-        outputForBuild(result, () => state.builder.getOutputInfo?.()),
-      );
-      for (const notifier of notifierSet) {
-        await notifier.notifyBuildComplete(`${targetName} Built`, message, state.target.icon);
+      if (this.notifier) {
+        const message = BuildStatusManager.formatNotificationMessage(
+          result,
+          outputForBuild(result, () => state.builder.getOutputInfo()),
+        );
+        await this.notifier.notifyBuildComplete(`${targetName} Built`, message, state.target.icon);
       }
     } else if (BuildStatusManager.isFailure(result)) {
       state.postBuildRunner?.onBuildResult("failure");
-      const notifierSet = new Set(
-        [activeNotifier, this.deps?.notifier].filter(Boolean) as BuildNotifier[],
+      await this.notifier?.notifyBuildFailed(
+        `${targetName} Failed`,
+        BuildStatusManager.getErrorMessage(result),
+        state.target.icon,
       );
-      const errorMessage = BuildStatusManager.getErrorMessage(result);
-      for (const notifier of notifierSet) {
-        await notifier.notifyBuildFailed(`${targetName} Failed`, errorMessage, state.target.icon);
-      }
     }
   }
 
-  /**
-   * Run initial builds for all known targets using the configured queue/coordinator.
-   * Exposed for tests that inject target states without running the full start flow.
-   */
   public async performInitialBuilds(): Promise<void> {
-    if (this.buildQueue && this.buildSchedulingConfig.prioritization.enabled) {
-      const usingIntelligentQueue = this.buildQueue instanceof IntelligentBuildQueue;
-
-      for (const state of this.targetStates.values()) {
-        await this.buildQueue.queueTargetBuild(state.target, "initial-build");
-      }
-      if (process.env.DEBUG_WAITS) {
-        // eslint-disable-next-line no-console
-        console.log("initial builds queued via build queue");
-      }
-
-      if (!usingIntelligentQueue) {
-        return;
-      }
-
-      // In tests, also run direct builds to propagate failures deterministically and avoid hanging on queue hooks.
-      if (process.env.VITEST) {
-        if (process.env.DEBUG_WAITS) {
-          // eslint-disable-next-line no-console
-          console.log("initial builds using coordinator (test path)");
-        }
-        await this.buildCoordinator?.performInitialBuilds(this.targetStates);
-        const maybeVi = (globalThis as { vi?: { runAllTimersAsync?: () => Promise<void> } }).vi;
-        if (maybeVi?.runAllTimersAsync) {
-          await maybeVi.runAllTimersAsync();
-        }
-        if (process.env.DEBUG_WAITS) {
-          // eslint-disable-next-line no-console
-          console.log("initial builds finished (test path)");
-        }
-        return;
-      }
-
-      const tempHooks: Array<(result: BuildStatus, request: BuildRequest) => void | Promise<void>> =
-        [];
-      const completionPromises: Promise<void>[] = [];
-
-      for (const state of this.targetStates.values()) {
-        const completionPromise = new Promise<void>((resolve, reject) => {
-          const hook = async (result: BuildStatus, request: BuildRequest) => {
-            if (request.target.name !== state.target.name) return;
-            if (BuildStatusManager.isFailure(result)) {
-              const message = BuildStatusManager.getErrorMessage(result);
-              reject(new Error(message));
-            } else {
-              resolve();
-            }
-          };
-          tempHooks.push(hook);
-          this.buildQueueHooks.push(hook);
-        });
-
-        completionPromises.push(completionPromise);
-      }
-      try {
-        await Promise.all(completionPromises);
-      } finally {
-        this.buildQueueHooks = this.buildQueueHooks.filter((hook) => !tempHooks.includes(hook));
-      }
+    const queue = this.buildQueue;
+    if (!queue) {
+      if (!this.buildCoordinator) this.refreshBuildCoordinator();
+      await this.buildCoordinator?.performInitialBuilds(this.targetStates);
       return;
     }
 
-    if (!this.buildCoordinator) {
-      this.refreshBuildCoordinator();
+    // An earlier builder can finish while later targets are still being queued.
+    const targets = Array.from(this.targetStates.values(), (state) => state.target);
+    const pending = new Map<string, (result: BuildStatus) => void>();
+    const completed = targets.map(
+      ({ name }) => new Promise<BuildStatus>((resolve) => pending.set(name, resolve)),
+    );
+    const onResult = (source: IntelligentBuildQueue, name: string, result: BuildStatus) => {
+      if (source !== queue) return;
+      pending.get(name)?.(result);
+      pending.delete(name);
+    };
+    this.initialBuildListeners.add(onResult);
+    try {
+      // A rejected start lets the caller stop the queue. Finish submitting before throwing.
+      for (const target of targets) {
+        await queue.queueTargetBuild(target, "initial-build");
+      }
+      await Promise.all(
+        completed.map(async (completion) => {
+          const result = await completion;
+          if (BuildStatusManager.isFailure(result)) {
+            throw new Error(BuildStatusManager.getErrorMessage(result));
+          }
+        }),
+      );
+    } finally {
+      this.initialBuildListeners.delete(onResult);
     }
-    await this.buildCoordinator?.performInitialBuilds(this.targetStates);
   }
 
   /**
@@ -831,7 +713,7 @@ export class Poltergeist {
     await this.lifecycle.updateTargets(changes.targetsModified, this.buildQueue, this.targetStates);
 
     // Apply other config changes
-    if (changes.notificationsChanged) {
+    if (changes.notificationsChanged && !this.injectedNotifier) {
       const notifications = {
         enabled: false,
         buildStart: false,
@@ -858,24 +740,9 @@ export class Poltergeist {
         ? new PriorityEngine(this.buildSchedulingConfig, this.logger)
         : undefined;
 
-      if (this.buildSchedulingConfig.prioritization.enabled && this.priorityEngine) {
-        const QueueCtor: any = IntelligentBuildQueue;
-
-        const queueArgs = [
-          this.buildSchedulingConfig,
-          this.logger,
-          this.priorityEngine,
-          this.notifier,
-          this.handleQueuedBuildResult.bind(this),
-        ];
-
-        const isMockFn = typeof (QueueCtor as { mock?: unknown }).mock === "object";
-        this.buildQueue = isMockFn ? QueueCtor(...queueArgs) : new QueueCtor(...queueArgs);
-        for (const state of this.targetStates.values()) {
-          this.buildQueue?.registerTarget(state.target, state.builder);
-        }
-      } else {
-        this.buildQueue = undefined;
+      this.buildQueue = this.createBuildQueue();
+      for (const state of this.targetStates.values()) {
+        this.buildQueue?.registerTarget(state.target, state.builder);
       }
 
       this.refreshBuildCoordinator();

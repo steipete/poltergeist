@@ -43,6 +43,13 @@ describe("polter fallback behavior", () => {
     }
   });
 
+  it("runs non-executable CommonJS scripts through Node without a config", async () => {
+    writeFileSync(join(testDir, "demo.cjs"), "console.log(process.argv[2]);", { mode: 0o644 });
+    const result = await runPolter(testDir, "demo.cjs", ["--", "--sample"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("--sample");
+  });
+
   it("should fall back to stale execution when target not found in config", async () => {
     // Create a valid config but without our target
     const config = {
