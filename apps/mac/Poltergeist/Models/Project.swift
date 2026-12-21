@@ -156,7 +156,7 @@ struct PoltergeistState: @preconcurrency Codable, Sendable {
     let configPath: String
     let process: ProcessInfo
     let lastBuild: BuildStatus?
-    let appInfo: AppInfo
+    let appInfo: AppInfo?
 
     struct ProcessInfo: @preconcurrency Codable, Sendable {
         let pid: Int
@@ -167,6 +167,10 @@ struct PoltergeistState: @preconcurrency Codable, Sendable {
 
     struct BuildStatus: @preconcurrency Codable, Sendable {
         let status: String
+
+        // The CLI writes "failure". Older monitor state used "failed".
+        var monitorStatus: String { status == "failure" ? "failed" : status }
+
         let timestamp: String
         let startTime: String?  // When build started (for progress calculation)
         let gitHash: String?

@@ -494,9 +494,9 @@ struct PoltergeistStateTests {
         #expect(build.buildTime == 30.5)
         #expect(build.gitHash == "abc123def456")
 
-        #expect(state.appInfo.bundleId == "com.example.myapp")
-        #expect(state.appInfo.outputPath == "/Users/test/MyProject/.build/debug/MyApp")
-        #expect(state.appInfo.iconPath == "/Users/test/MyProject/Assets/icon.png")
+        #expect(state.appInfo?.bundleId == "com.example.myapp")
+        #expect(state.appInfo?.outputPath == "/Users/test/MyProject/.build/debug/MyApp")
+        #expect(state.appInfo?.iconPath == "/Users/test/MyProject/Assets/icon.png")
     }
 
     @Test("Poltergeist state with minimal data")
@@ -530,6 +530,6 @@ struct PoltergeistStateTests {
         #expect(state.process.pid == 100)
         #expect(state.process.isActive == false)
         #expect(state.lastBuild == nil)
-        #expect(state.appInfo.bundleId == nil)
+        #expect(state.appInfo?.bundleId == nil)
     }
 }
