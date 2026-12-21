@@ -11,7 +11,7 @@ import { validateTarget } from "../../utils/target-validator.js";
 import { resolveLogPath } from "../log-path-resolver.js";
 import { displayLogs } from "../logging.js";
 import { applyConfigOption } from "../options.js";
-import { ensureOrExit, exitWithError, loadConfigOrExit, parseGitModeOrExit } from "../shared.js";
+import { exitWithError, loadConfigOrExit, parseGitModeOrExit } from "../shared.js";
 import { formatTargetStatus } from "../status-formatters.js";
 
 export const registerStatusCommands = (program: Command): void => {
@@ -135,15 +135,9 @@ export const registerStatusCommands = (program: Command): void => {
 
       const status = await poltergeist.getStatus();
 
-      const activeBuilds = Object.entries(status)
-        .filter(
-          ([name, s]) =>
-            !name.startsWith("_") && (s as StatusObject).lastBuild?.status === "building",
-        )
-        .map(([name, s]) => ({ name, status: s as StatusObject }));
-
-      let targetToWait: string | undefined;
-      let targetStatus: StatusObject | undefined;
+      const activeBuilds = buildingTargets(status);
+      let resolvedTarget: string;
+      let resolvedStatus: StatusObject;
 
       if (targetName) {
         const statusObj = status[targetName] as StatusObject | undefined;
@@ -153,18 +147,18 @@ export const registerStatusCommands = (program: Command): void => {
           validateTarget(targetName, config);
         }
 
-        if (!statusObj?.lastBuild || statusObj.lastBuild.status !== "building") {
+        if (statusObj?.lastBuild?.status !== "building") {
           console.log(chalk.yellow(`Target '${targetName}' is not currently building`));
-          exitWithError(`Target '${targetName}' is not currently building`, 0);
+          return exitWithError(`Target '${targetName}' is not currently building`, 0);
         }
-        targetToWait = targetName;
-        targetStatus = statusObj;
+        resolvedTarget = targetName;
+        resolvedStatus = statusObj;
       } else if (activeBuilds.length === 0) {
         console.log(chalk.yellow("No builds currently active"));
         return;
       } else if (activeBuilds.length === 1) {
-        targetToWait = activeBuilds[0].name;
-        targetStatus = activeBuilds[0].status;
+        resolvedTarget = activeBuilds[0].name;
+        resolvedStatus = activeBuilds[0].status;
       } else {
         const list = activeBuilds
           .map(({ name, status }) => {
@@ -172,51 +166,35 @@ export const registerStatusCommands = (program: Command): void => {
             return `   ${chalk.cyan(name)}: ${chalk.gray(buildCommand)}`;
           })
           .join("\n");
-        exitWithError(
+        return exitWithError(
           `❌ Multiple targets building. Please specify:\n${list}\n   Usage: poltergeist wait <target>`,
         );
       }
 
-      ensureOrExit(targetToWait && targetStatus, "No target selected to wait for.");
-      const resolvedTarget = targetToWait as string;
-      const resolvedStatus = targetStatus as StatusObject;
-
       const isJson = Boolean(options.json);
-
-      const printNonTtyIntro = (): void => {
-        if (isJson) return;
-        const lines = buildNonTtyWaitIntro(resolvedTarget, resolvedStatus);
-        console.log(lines.join("\n"));
-      };
-
-      if (!process.stdout.isTTY) {
-        printNonTtyIntro();
-      } else {
+      if (process.stdout.isTTY) {
         console.log(chalk.blue(`⏳ Waiting for '${resolvedTarget}' to complete...`));
+      } else if (!isJson) {
+        console.log(buildNonTtyWaitIntro(resolvedTarget, resolvedStatus).join("\n"));
       }
 
       const timeout = Number.parseInt(options.timeout, 10) * 1000;
-      const pollInterval = process.env.VITEST ? 0 : 1000;
-      const simulatedInterval = process.env.VITEST ? 500 : pollInterval;
       const startTime = Date.now();
-      let polls = 0;
 
       while (true) {
         const updatedStatus = await poltergeist.getStatus(resolvedTarget);
-        polls += 1;
         const targetUpdate = updatedStatus[resolvedTarget] as StatusObject | undefined;
-
         if (!targetUpdate) {
           console.log("❌ Build failed");
           console.log("Target disappeared");
-          exitWithError("❌ Build failed\nError: Target disappeared");
+          return exitWithError("❌ Build failed\nError: Target disappeared");
         }
 
-        const tu = targetUpdate as StatusObject;
-        const buildStatus = tu.lastBuild?.status;
+        const { lastBuild } = targetUpdate;
+        const buildStatus = lastBuild?.status;
 
         if (buildStatus === "success") {
-          const durationMs = tu.lastBuild?.duration;
+          const durationMs = lastBuild?.duration;
           if (isJson) {
             console.log(
               JSON.stringify(
@@ -225,7 +203,7 @@ export const registerStatusCommands = (program: Command): void => {
                   status: "success",
                   durationMs,
                   startedAt: resolvedStatus.lastBuild?.timestamp,
-                  finishedAt: tu.lastBuild?.timestamp,
+                  finishedAt: lastBuild?.timestamp,
                 },
                 null,
                 2,
@@ -242,7 +220,7 @@ export const registerStatusCommands = (program: Command): void => {
           }
           return;
         } else if (buildStatus === "failure") {
-          const summary = tu.lastBuild?.errorSummary ? `\nError: ${tu.lastBuild.errorSummary}` : "";
+          const summary = lastBuild?.errorSummary ? `\nError: ${lastBuild.errorSummary}` : "";
           console.log("❌ Build failed");
           if (summary) {
             console.log(summary.trim());
@@ -253,17 +231,14 @@ export const registerStatusCommands = (program: Command): void => {
                 {
                   target: resolvedTarget,
                   status: "failure",
-                  error: tu.lastBuild?.errorSummary ?? "unknown",
+                  error: lastBuild?.errorSummary ?? "unknown",
                   startedAt: resolvedStatus.lastBuild?.timestamp,
-                  finishedAt: tu.lastBuild?.timestamp,
+                  finishedAt: lastBuild?.timestamp,
                 },
                 null,
                 2,
               ),
             );
-          }
-          if (process.env.VITEST && !isJson) {
-            process.exit(1);
           }
           exitWithError(`❌ Build failed${summary}`);
         } else if (buildStatus !== "building") {
@@ -278,7 +253,7 @@ export const registerStatusCommands = (program: Command): void => {
                   target: resolvedTarget,
                   status: buildStatus ?? "unknown",
                   startedAt: resolvedStatus.lastBuild?.timestamp,
-                  finishedAt: tu.lastBuild?.timestamp,
+                  finishedAt: lastBuild?.timestamp,
                 },
                 null,
                 2,
@@ -288,23 +263,26 @@ export const registerStatusCommands = (program: Command): void => {
           exitWithError(`❌ Build failed\nError: ${summary}`);
         }
 
-        const elapsed =
-          process.env.VITEST && pollInterval === 0
-            ? polls * simulatedInterval
-            : Date.now() - startTime;
-        if (elapsed > timeout && polls >= (process.env.VITEST ? 2 : 0)) {
+        if (Date.now() - startTime > timeout) {
           console.log("❌ Build failed");
           console.log("Timeout exceeded");
           exitWithError("❌ Build failed\nError: Timeout exceeded");
         }
 
-        if (pollInterval > 0) {
-          await new Promise((resolve) => setTimeout(resolve, pollInterval));
-        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     });
   applyConfigOption(waitCmd);
 };
+
+function buildingTargets(status: Record<string, unknown>) {
+  return Object.entries(status).flatMap(([name, value]) => {
+    const target = value as StatusObject;
+    return !name.startsWith("_") && target.lastBuild?.status === "building"
+      ? [{ name, status: target }]
+      : [];
+  });
+}
 
 const buildNonTtyWaitIntro = (target: string, status: StatusObject): string[] => {
   const lines = [`⏳ Waiting for '${target}' build...`];
@@ -344,12 +322,9 @@ async function showLogs(
 
   const enabledTargets = config.targets.filter((t) => t.enabled);
   if (!targetName) {
-    const buildingTargets = Object.entries(status).filter(
-      ([name, s]) => !name.startsWith("_") && (s as StatusObject).lastBuild?.status === "building",
-    );
-
-    if (buildingTargets.length === 1) {
-      targetName = buildingTargets[0]?.[0];
+    const active = buildingTargets(status);
+    if (active.length === 1) {
+      targetName = active[0].name;
     } else if (enabledTargets.length === 0) {
       exitWithError("No targets configured; specify a target with --target");
     } else if (enabledTargets.length === 1) {
@@ -368,14 +343,14 @@ async function showLogs(
   });
 
   if (!resolved.logFile) {
-    exitWithError(
+    return exitWithError(
       `No log file found for target: ${resolved.target ?? "unknown"}\n💡 Start Poltergeist to generate logs: poltergeist start`,
     );
   }
 
   try {
     const lines = options.tail || "100";
-    await displayLogs(resolved.logFile as string, {
+    await displayLogs(resolved.logFile, {
       target: resolved.target,
       lines,
       follow: options.follow,
