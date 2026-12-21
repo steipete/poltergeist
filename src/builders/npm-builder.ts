@@ -5,13 +5,14 @@ import { join } from "path";
 import type { NPMTarget } from "../types.js";
 import { BaseBuilder } from "./base-builder.js";
 
-// Current Bun writes text bun.lock. Older Bun writes binary bun.lockb.
-// Either file selects Bun. Text is listed first so a tree with both still names bun.lock.
-const BUN_LOCKFILES = ["bun.lock", "bun.lockb"] as const;
-
-function isBunLockPath(filePath: string): boolean {
-  return BUN_LOCKFILES.some((lockfile) => filePath.endsWith(lockfile));
-}
+// A project may retain both Bun lock formats after an upgrade.
+const lockfiles = [
+  ["bun.lock", "bun", "Bun"],
+  ["bun.lockb", "bun", "Bun"],
+  ["pnpm-lock.yaml", "pnpm", "pnpm"],
+  ["yarn.lock", "yarn", "Yarn"],
+  ["package-lock.json", "npm", "npm"],
+] as const;
 
 export class NPMBuilder extends BaseBuilder<NPMTarget> {
   protected packageManager: "npm" | "yarn" | "pnpm" | "bun";
@@ -22,8 +23,7 @@ export class NPMBuilder extends BaseBuilder<NPMTarget> {
     this.packageManager = this.detectPackageManager();
     this.buildScript = target.buildScript || "build";
     // Surface the resolved command to the BaseBuilder so it can stream logs.
-    const runCommand = this.packageManager === "npm" ? "npm run" : `${this.packageManager} run`;
-    this.target.buildCommand = `${runCommand} ${this.buildScript}`;
+    this.target.buildCommand = `${this.packageManager} run ${this.buildScript}`;
   }
 
   protected detectPackageManager(): "npm" | "yarn" | "pnpm" | "bun" {
@@ -32,28 +32,12 @@ export class NPMBuilder extends BaseBuilder<NPMTarget> {
       return this.target.packageManager;
     }
 
-    // Auto-detect from lockfiles (order matters - prefer faster tools)
-    const bunLockfile = BUN_LOCKFILES.find((lockfile) =>
-      existsSync(join(this.projectRoot, lockfile)),
-    );
-    if (bunLockfile) {
-      this.logger.info(`[${this.target.name}] Detected Bun from ${bunLockfile}`);
-      return "bun";
+    for (const [file, manager, label] of lockfiles) {
+      if (existsSync(join(this.projectRoot, file))) {
+        this.logger.info(`[${this.target.name}] Detected ${label} from ${file}`);
+        return manager;
+      }
     }
-    if (existsSync(join(this.projectRoot, "pnpm-lock.yaml"))) {
-      this.logger.info(`[${this.target.name}] Detected pnpm from pnpm-lock.yaml`);
-      return "pnpm";
-    }
-    if (existsSync(join(this.projectRoot, "yarn.lock"))) {
-      this.logger.info(`[${this.target.name}] Detected Yarn from yarn.lock`);
-      return "yarn";
-    }
-    if (existsSync(join(this.projectRoot, "package-lock.json"))) {
-      this.logger.info(`[${this.target.name}] Detected npm from package-lock.json`);
-      return "npm";
-    }
-
-    // Default to npm
     this.logger.info(`[${this.target.name}] No lockfile found, defaulting to npm`);
     return "npm";
   }
@@ -92,40 +76,25 @@ export class NPMBuilder extends BaseBuilder<NPMTarget> {
   }
 
   protected async preBuild(changedFiles: string[]): Promise<void> {
-    // Check if package.json changed and auto-install is enabled
-    const packageJsonChanged = changedFiles.some((f) => f.endsWith("package.json"));
-    const lockfileChanged = changedFiles.some(
-      (f) =>
-        f.endsWith("package-lock.json") ||
-        f.endsWith("yarn.lock") ||
-        f.endsWith("pnpm-lock.yaml") ||
-        isBunLockPath(f),
+    if (this.target.installOnChange === false) return;
+    const changed = changedFiles.some(
+      (file) => file.endsWith("package.json") || lockfiles.some(([name]) => file.endsWith(name)),
     );
+    if (!changed) return;
 
-    if ((packageJsonChanged || lockfileChanged) && this.target.installOnChange !== false) {
-      this.logger.info(`[${this.target.name}] Package files changed, running install...`);
-      await this.runInstall();
-    }
-  }
-
-  private async runInstall(): Promise<void> {
+    this.logger.info(`[${this.target.name}] Package files changed, running install...`);
     const command = `${this.packageManager} install`;
-
-    return new Promise((resolve, reject) => {
-      this.logger.info(`[${this.target.name}] Running: ${command}`);
-
-      try {
-        execSync(command, {
-          cwd: this.projectRoot,
-          stdio: "inherit",
-          env: { ...process.env, ...this.target.environment },
-        });
-        this.logger.info(`[${this.target.name}] Install completed`);
-        resolve();
-      } catch (error) {
-        reject(new Error(`Install failed: ${error}`));
-      }
-    });
+    this.logger.info(`[${this.target.name}] Running: ${command}`);
+    try {
+      execSync(command, {
+        cwd: this.projectRoot,
+        stdio: "inherit",
+        env: { ...process.env, ...this.target.environment },
+      });
+      this.logger.info(`[${this.target.name}] Install completed`);
+    } catch (error) {
+      throw new Error(`Install failed: ${error}`);
+    }
   }
 
   protected async postBuild(): Promise<void> {

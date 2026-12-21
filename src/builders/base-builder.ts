@@ -1,4 +1,3 @@
-// Base builder class for all target types
 import { type ChildProcess, execFile, execSync, spawn } from "child_process";
 import { createWriteStream, mkdirSync, type WriteStream } from "fs";
 import { dirname } from "path";
@@ -80,7 +79,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
     changedFiles: string[],
     options: BuildOptions,
   ): Promise<BuildStatus> {
-    // Format file list for logging
     const fileListText = this.formatChangedFiles(changedFiles);
     this.logger.info(
       `[${this.target.name}] Building with ${changedFiles.length} changed file(s)${fileListText}`,
@@ -93,7 +91,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
       }
     }
 
-    // Check if already building using state manager
     if (!options.force && (await this.stateManager.isLocked(this.target.name))) {
       this.logger.warn(`[${this.target.name}] Build already in progress, skipping`);
       options.onLock?.();
@@ -110,22 +107,16 @@ export abstract class BaseBuilder<T extends Target = Target> {
     });
 
     try {
-      // Initialize state for this target
       await this.stateManager.initializeState(this.target);
 
-      // Update build status to building
       await this.stateManager.updateBuildStatus(this.target.name, buildingStatus);
 
-      // Pre-build hook
       await this.preBuild(changedFiles);
 
-      // Execute build command
       await this.executeBuild(options);
 
-      // Post-build hook
       await this.postBuild();
 
-      // Create success metrics and status
       const metrics = BuildStatusManager.createMetrics(startTime, Date.now());
       const successStatus = BuildStatusManager.createSuccessStatus(this.target.name, metrics, {
         gitHash: this.getGitHash(),
@@ -136,7 +127,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
         `[${this.target.name}] Build completed in ${BuildStatusManager.formatDuration(metrics.duration)}`,
       );
 
-      // Update app info if available
       const outputInfo = this.getOutputInfo();
       recordBuildOutput(successStatus, outputInfo);
       if (outputInfo) {
@@ -145,7 +135,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
         });
       }
 
-      // Update final build status
       await this.stateManager.updateBuildStatus(this.target.name, successStatus);
       return successStatus;
     } catch (error) {
@@ -165,7 +154,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
 
       this.logger.error(`[${this.target.name}] Build failed: ${buildError.message}`);
 
-      // Update final build status
       await this.stateManager.updateBuildStatus(this.target.name, failureStatus);
       return failureStatus;
     }
@@ -195,7 +183,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
       const stdio: ("inherit" | "pipe")[] = ["inherit", "pipe", "pipe"];
       let logStream: WriteStream | null = null;
       let buildSettled = false;
-      let logStreamFailed = false;
       let logStreamError: Error | undefined;
       let terminateTree: Promise<void> | undefined;
       let errorBuffer: string[] = [];
@@ -245,8 +232,7 @@ export abstract class BaseBuilder<T extends Target = Target> {
         });
       };
       const failBuildForLogStream = (error: unknown): void => {
-        if (logStreamFailed) return;
-        logStreamFailed = true;
+        if (logStreamError) return;
         const stream = logStream;
         logStream = null;
         const message = error instanceof Error ? error.message : String(error);
@@ -261,7 +247,7 @@ export abstract class BaseBuilder<T extends Target = Target> {
       };
       const writeBuildLog = (chunk: string | Uint8Array): void => {
         const stream = logStream;
-        if (!stream || logStreamFailed) return;
+        if (!stream || logStreamError) return;
         try {
           stream.write(chunk);
         } catch (error) {
@@ -271,7 +257,7 @@ export abstract class BaseBuilder<T extends Target = Target> {
       const finishLogStream = async (): Promise<void> => {
         const stream = logStream;
         logStream = null;
-        if (!stream || logStreamFailed) return;
+        if (!stream || logStreamError) return;
         // Node can destroy the stream before the error event. The flush
         // failure is already on stream.errored in that window.
         if (stream.destroyed) {
@@ -348,26 +334,20 @@ export abstract class BaseBuilder<T extends Target = Target> {
           // The group may already have exited.
         }
       };
-      const onSigint = (): void => {
-        process.off("SIGINT", onSigint);
-        forwardSignal("SIGINT");
-        if (process.listenerCount("SIGINT") === 0) process.kill(process.pid, "SIGINT");
+      const forwardOnce = (signal: "SIGINT" | "SIGTERM") => {
+        const handler = () => {
+          process.off(signal, handler);
+          forwardSignal(signal);
+          if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+        };
+        process.on(signal, handler);
+        return handler;
       };
-      const onSigterm = (): void => {
-        process.off("SIGTERM", onSigterm);
-        forwardSignal("SIGTERM");
-        if (process.listenerCount("SIGTERM") === 0) process.kill(process.pid, "SIGTERM");
-      };
-      const removeSignalForwarders = (): void => {
-        process.off("SIGINT", onSigint);
-        process.off("SIGTERM", onSigterm);
-      };
-      process.on("SIGINT", onSigint);
-      process.on("SIGTERM", onSigterm);
+      const onSigint = forwardOnce("SIGINT");
+      const onSigterm = forwardOnce("SIGTERM");
 
-      // Capture and stream output in real-time
-      if (this.currentProcess.stdout && this.currentProcess.stderr) {
-        this.currentProcess.stdout.on("data", (data) => {
+      if (child.stdout && child.stderr) {
+        child.stdout.on("data", (data) => {
           const output = data.toString();
 
           // Extract build/test progress indicators like "[12/50] Compiling Foo.swift"
@@ -396,56 +376,29 @@ export abstract class BaseBuilder<T extends Target = Target> {
               updateProgress(vitestProgress);
             }
 
-            const sanitized = line;
+            if (this.target.type !== "test") continue;
 
-            // Heuristic test progress for XCTest output
-            if (this.target.type === "test") {
-              const testResult = sanitized.match(
-                /^Test Case '(?:-\[[^ ]+ )?([^']+)' (passed|failed) \(([\d.]+) seconds\)/,
-              );
-              if (testResult) {
-                testCurrent += 1;
-                // If we don't yet know total, keep it at least as high as current.
-                testTotal = Math.max(testTotal, testCurrent);
-                const percent =
-                  testTotal > 0
-                    ? Math.min(100, Math.round((testCurrent / testTotal) * 100))
-                    : undefined;
-                if (percent !== undefined) {
-                  updateProgress({
-                    current: testCurrent,
-                    total: testTotal,
-                    percent,
-                    label: `Test ${testCurrent}/${testTotal}`,
-                    updatedAt: new Date().toISOString(),
-                  });
-                }
-              }
-
-              const executed = sanitized.match(/^Executed (\d+) tests?, with /);
-              if (executed) {
-                const reported = Number.parseInt(executed[1], 10);
-                if (Number.isFinite(reported) && reported > 0) {
-                  testTotal = Math.max(testTotal, reported);
-                  const percent =
-                    testTotal > 0
-                      ? Math.min(100, Math.round((testCurrent / testTotal) * 100))
-                      : undefined;
-                  if (percent !== undefined) {
-                    updateProgress({
-                      current: testCurrent,
-                      total: testTotal,
-                      percent,
-                      label: `Tests ${testCurrent}/${testTotal}`,
-                      updatedAt: new Date().toISOString(),
-                    });
-                  }
-                }
-              }
+            const testCase =
+              /^Test Case '(?:-\[[^ ]+ )?([^']+)' (passed|failed) \(([\d.]+) seconds\)/.test(line);
+            if (testCase) {
+              testCurrent++;
+              testTotal = Math.max(testTotal, testCurrent);
+            } else {
+              const executed = line.match(/^Executed (\d+) tests?, with /);
+              if (!executed) continue;
+              const reported = Number.parseInt(executed[1], 10);
+              if (!Number.isFinite(reported) || reported <= 0) continue;
+              testTotal = Math.max(testTotal, reported);
             }
+            updateProgress({
+              current: testCurrent,
+              total: testTotal,
+              percent: Math.min(100, Math.round((testCurrent / testTotal) * 100)),
+              label: `${testCase ? "Test" : "Tests"} ${testCurrent}/${testTotal}`,
+              updatedAt: new Date().toISOString(),
+            });
           }
 
-          // Keep recent output for error context
           const lines = output.split("\n").filter((l: string) => l.trim());
           lastOutputLines.push(...lines);
           if (lastOutputLines.length > maxOutputLines) {
@@ -454,14 +407,12 @@ export abstract class BaseBuilder<T extends Target = Target> {
 
           writeBuildLog(data);
 
-          // Stream to console in real-time
           process.stdout.write(data);
         });
 
-        this.currentProcess.stderr.on("data", (data) => {
+        child.stderr.on("data", (data) => {
           const error = data.toString();
 
-          // Capture error lines for diagnosis
           const lines = error.split("\n").filter((l: string) => l.trim());
           errorBuffer.push(...lines);
           if (errorBuffer.length > maxErrorLines) {
@@ -470,79 +421,34 @@ export abstract class BaseBuilder<T extends Target = Target> {
 
           writeBuildLog(data);
 
-          // Stream to console in real-time
           process.stderr.write(data);
         });
       }
 
-      this.currentProcess.on("close", async (code) => {
-        try {
-          await finishLogStream();
-        } catch (error) {
-          failBuildForLogStream(error);
-        }
-        await terminateTree;
-        removeSignalForwarders();
-        if (this.currentProcess === child) {
-          this.currentProcess = undefined;
-        }
-        if (logStreamError) {
-          rejectBuild(logStreamError);
-          return;
-        }
-        if (buildSettled) return;
-
-        if (code === 0) {
-          resolveBuild();
-        } else {
-          // Create detailed error message with context
-          let errorMessage = `Build process exited with code ${code}`;
-
-          if (errorBuffer.length > 0) {
-            errorMessage += `\n\nLast error output:\n${errorBuffer.slice(-10).join("\n")}`;
-          } else if (lastOutputLines.length > 0) {
-            errorMessage += `\n\nLast output:\n${lastOutputLines.slice(-10).join("\n")}`;
-          }
-
-          // Store error context in state for quick diagnosis
-          try {
-            await this.stateManager.updateBuildError(this.target.name, {
-              exitCode: code || 1,
-              errorOutput: errorBuffer.slice(-20),
-              lastOutput: lastOutputLines.slice(-20),
-              command,
-              timestamp: new Date().toISOString(),
-            });
-          } catch (stateError) {
-            this.logger.error(`Failed to store build error context: ${stateError}`);
-          }
-
-          rejectBuild(new Error(errorMessage));
-        }
-      });
-
-      this.currentProcess.on("error", async (error) => {
+      const finish = async (code: number | null, error?: Error) => {
         try {
           await finishLogStream();
         } catch (finishError) {
           failBuildForLogStream(finishError);
         }
         await terminateTree;
-        removeSignalForwarders();
-        if (this.currentProcess === child) {
-          this.currentProcess = undefined;
-        }
-        if (logStreamError) {
-          rejectBuild(logStreamError);
-          return;
-        }
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
+        if (this.currentProcess === child) this.currentProcess = undefined;
+        if (logStreamError) return rejectBuild(logStreamError);
         if (buildSettled) return;
+        if (!error && code === 0) return resolveBuild();
 
-        // Store error context
+        let message = `Build process exited with code ${code}`;
+        if (errorBuffer.length > 0) {
+          message += `\n\nLast error output:\n${errorBuffer.slice(-10).join("\n")}`;
+        } else if (lastOutputLines.length > 0) {
+          message += `\n\nLast output:\n${lastOutputLines.slice(-10).join("\n")}`;
+        }
         try {
           await this.stateManager.updateBuildError(this.target.name, {
-            exitCode: -1,
-            errorOutput: [error.message],
+            exitCode: error ? -1 : code || 1,
+            errorOutput: error ? [error.message] : errorBuffer.slice(-20),
             lastOutput: lastOutputLines.slice(-20),
             command,
             timestamp: new Date().toISOString(),
@@ -551,8 +457,10 @@ export abstract class BaseBuilder<T extends Target = Target> {
           this.logger.error(`Failed to store build error context: ${stateError}`);
         }
 
-        rejectBuild(error);
-      });
+        rejectBuild(error ?? new Error(message));
+      };
+      child.on("close", (code) => void finish(code));
+      child.on("error", (error) => void finish(null, error));
     });
   }
 
@@ -568,7 +476,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
   }
 
   protected getBuilderName(): string {
-    // Override in subclasses for specific builder names
     return this.target.type;
   }
 
@@ -584,7 +491,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
       return "";
     }
 
-    // Show up to 3 files by name for clarity
     const maxFilesToShow = 3;
     const filesToShow = changedFiles.slice(0, maxFilesToShow);
     const remainingCount = changedFiles.length - maxFilesToShow;
@@ -614,16 +520,10 @@ export abstract class BaseBuilder<T extends Target = Target> {
     }
   }
 
-  // Hooks for subclasses
-  protected async preBuild(_changedFiles: string[]): Promise<void> {
-    // Override in subclasses if needed
-  }
+  protected async preBuild(_changedFiles: string[]): Promise<void> {}
 
-  protected async postBuild(): Promise<void> {
-    // Override in subclasses if needed
-  }
+  protected async postBuild(): Promise<void> {}
 
-  // Abstract methods that subclasses must implement
   public abstract validate(): Promise<void>;
   public abstract getOutputInfo(): string | undefined;
 }

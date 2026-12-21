@@ -142,26 +142,12 @@ export class PostBuildRunner {
   }
 
   private shouldRun(hook: PostBuildCommandConfig, status: Trigger): boolean {
-    const runOn = hook.runOn;
-    if (!runOn) {
-      return status === "success";
-    }
-    if (Array.isArray(runOn)) {
-      if (runOn.includes("always")) {
-        return true;
-      }
-      return runOn.includes(status);
-    }
-    if (runOn === "always") {
-      return true;
-    }
-    return runOn === status;
+    const runOn = hook.runOn ?? "success";
+    const triggers = Array.isArray(runOn) ? runOn : [runOn];
+    return triggers.includes("always") || triggers.includes(status);
   }
 
   private async processQueue(): Promise<void> {
-    if (this.processing) {
-      return;
-    }
     this.processing = true;
 
     while (!this.stopped && this.queue.length > 0) {
@@ -304,7 +290,7 @@ export class PostBuildRunner {
     let parsed = this.tryParseJsonResult(stdout);
 
     if (!parsed && hook.formatter && !this.stopped) {
-      parsed = await this.runFormatter(hook, stdout, stderr, exitCode ?? -1);
+      parsed = await this.runFormatter(hook, hook.formatter, stdout, stderr, exitCode ?? -1);
     }
 
     if (parsed?.lines && hook.maxLines && parsed.lines.length > hook.maxLines) {
@@ -323,58 +309,44 @@ export class PostBuildRunner {
       return undefined;
     }
 
-    const candidates: string[] = [];
-    const lines = trimmed.split(/\r?\n/).map((line) => line.trim());
-
-    for (const line of [...lines].reverse()) {
-      if (line.startsWith("POLTERGEIST_POSTBUILD_RESULT:")) {
-        candidates.unshift(line.replace("POLTERGEIST_POSTBUILD_RESULT:", "").trim());
-        break;
-      }
-      if (line.startsWith("{") || line.startsWith("[")) {
-        candidates.unshift(line);
-        break;
-      }
-    }
-
-    if (candidates.length === 0 && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
-      candidates.push(trimmed);
-    }
-
-    for (const candidate of candidates) {
-      try {
-        const parsed = JSON.parse(candidate);
-        if (Array.isArray(parsed)) {
-          return { lines: parsed.map((value) => String(value)) };
-        }
-        if (typeof parsed === "object" && parsed) {
-          return {
-            summary: typeof parsed.summary === "string" ? parsed.summary : undefined,
-            lines: Array.isArray(parsed.lines)
-              ? parsed.lines.map((value: unknown) => String(value))
-              : undefined,
-            status:
-              parsed.status === "success" || parsed.status === "failure"
-                ? parsed.status
-                : undefined,
-          };
-        }
-      } catch {
-        // ignore parse errors
-      }
-    }
-
-    return undefined;
+    const marker = "POLTERGEIST_POSTBUILD_RESULT:";
+    // Only the last candidate counts, even if an earlier line also looks like JSON.
+    const line = trimmed
+      .split(/\r?\n/)
+      .reverse()
+      .map((part) => part.trim())
+      .find((part) => part.startsWith(marker) || part.startsWith("{") || part.startsWith("["));
+    if (!line) return undefined;
+    const payloadLine = line.startsWith(marker) ? line.slice(marker.length).trim() : line;
+    return this.parseOutput(payloadLine, "hook");
   }
 
-  private async runFormatter(
+  private parseOutput(text: string, source: "hook" | "formatter"): FormattedResult | undefined {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (Array.isArray(parsed) && source === "hook") return { lines: parsed.map(String) };
+      if (!parsed || typeof parsed !== "object") return undefined;
+      const { summary, lines, status } = parsed as Record<string, unknown>;
+      return {
+        summary: typeof summary === "string" ? summary : undefined,
+        lines: Array.isArray(lines) ? lines.map(String) : undefined,
+        status: status === "success" || status === "failure" ? status : undefined,
+      };
+    } catch {
+      // Plain text and values that cannot be converted to lines fall back to the raw output.
+      return undefined;
+    }
+  }
+
+  private runFormatter(
     hook: PostBuildCommandConfig,
+    command: string,
     stdout: string,
     stderr: string,
     exitCode: number,
   ): Promise<FormattedResult | undefined> {
     return new Promise((resolve) => {
-      const formatter = spawn(hook.formatter as string, {
+      const formatter = spawn(command, {
         cwd: this.getWorkingDirectory(hook),
         env: {
           ...process.env,
@@ -410,29 +382,7 @@ export class PostBuildRunner {
 
       formatter.on("close", (code) => {
         if (this.currentChild === formatter) this.currentChild = undefined;
-        if (code !== 0) {
-          resolve(undefined);
-          return;
-        }
-        try {
-          const parsed = JSON.parse(output.trim());
-          if (parsed) {
-            resolve({
-              summary: typeof parsed.summary === "string" ? parsed.summary : undefined,
-              lines: Array.isArray(parsed.lines)
-                ? parsed.lines.map((value: unknown) => String(value))
-                : undefined,
-              status:
-                parsed.status === "success" || parsed.status === "failure"
-                  ? parsed.status
-                  : undefined,
-            });
-            return;
-          }
-        } catch {
-          // ignored
-        }
-        resolve(undefined);
+        resolve(code === 0 ? this.parseOutput(output.trim(), "formatter") : undefined);
       });
     });
   }

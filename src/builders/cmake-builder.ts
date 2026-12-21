@@ -44,19 +44,27 @@ export abstract class CMakeBuilder<T extends CMakeTarget = CMakeTarget> extends 
       execSync("ninja --version", { stdio: "ignore" });
       return "Ninja";
     } catch {
-      // Fallback to platform defaults
-      if (process.platform === "win32") {
-        return "Visual Studio 17 2022";
-      } else if (process.platform === "darwin") {
-        return "Unix Makefiles"; // Xcode generator can be problematic for automation
-      } else {
-        return "Unix Makefiles";
-      }
+      return process.platform === "win32" ? "Visual Studio 17 2022" : "Unix Makefiles";
     }
   }
 
   protected getBuildType(): string {
     return this.target.buildType || "Debug";
+  }
+
+  protected findOutput(names: string[], directories: string[]): string | undefined {
+    if ("outputPath" in this.target && this.target.outputPath) {
+      const output = join(this.projectRoot, this.target.outputPath);
+      if (existsSync(output)) return output;
+    }
+    // Extension order takes precedence over directory order for shared libraries.
+    for (const name of names) {
+      for (const directory of directories) {
+        const file = join(this.projectRoot, join(this.buildDirectory, directory, name));
+        if (existsSync(file)) return file;
+      }
+    }
+    return undefined;
   }
 
   protected getCMakeArgs(): string[] {
