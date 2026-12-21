@@ -1,8 +1,3 @@
-//
-//  InlineProjectDetailView.swift
-//  Poltergeist
-//
-
 import SwiftUI
 
 struct InlineProjectDetailView: View {
@@ -10,30 +5,18 @@ struct InlineProjectDetailView: View {
     let buildQueue: BuildQueueInfo
     let buildStatistics: BuildStatistics
 
-    // Formatter for build durations
-    static let buildDurationFormatter: DateComponentsFormatter = {
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = [.hour, .minute, .second]
-        formatter.maximumUnitCount = 2
-        return formatter
-    }()
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Build statistics dashboard
             if buildStatistics.totalBuilds24h > 0 {
                 BuildStatisticsDashboard(statistics: buildStatistics)
             }
 
             ForEach(project.sortedTargets, id: \.key) { target, state in
                 VStack(alignment: .leading, spacing: 8) {
-                    // Target header with build progress
                     HStack {
                         Label(target, systemImage: "target")
                             .font(.system(size: 14, weight: .semibold))
 
-                        // Show active build progress if available
                         if let activeBuild = buildQueue.activeBuilds.first(where: {
                             $0.target == target && $0.project == project.name
                         }) {
@@ -58,10 +41,8 @@ struct InlineProjectDetailView: View {
                         }
                     }
 
-                    // Build info
                     if let build = state.lastBuild {
                         HStack(spacing: 12) {
-                            // Status
                             Label(
                                 build.status.capitalized,
                                 systemImage: build.status == "success"
@@ -70,10 +51,9 @@ struct InlineProjectDetailView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(build.status == "success" ? .green : .red)
 
-                            // Build time
                             if let buildTime = build.buildTime {
                                 let formattedTime =
-                                    InlineProjectDetailView.buildDurationFormatter.string(
+                                    BuildTime.duration.string(
                                         from: buildTime)
                                     ?? String(format: "%.2fs", buildTime)
                                 Text(formattedTime)
@@ -81,7 +61,6 @@ struct InlineProjectDetailView: View {
                                     .foregroundColor(.secondary)
                             }
 
-                            // Git hash
                             if let gitHash = build.gitHash {
                                 HStack(spacing: 2) {
                                     Image(systemName: "number")
@@ -95,7 +74,6 @@ struct InlineProjectDetailView: View {
                             Spacer()
                         }
 
-                        // Error display
                         if let error = build.errorSummary, !error.isEmpty {
                             Text(error)
                                 .font(.system(size: 11, design: .monospaced))
@@ -118,7 +96,6 @@ struct InlineProjectDetailView: View {
                 .cornerRadius(8)
             }
 
-            // Recent builds for this project
             let projectBuilds = buildQueue.recentBuilds.filter { $0.project == project.name }
             if !projectBuilds.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -128,7 +105,6 @@ struct InlineProjectDetailView: View {
 
                     ForEach(Array(projectBuilds.prefix(5)), id: \.id) { build in
                         HStack(spacing: 8) {
-                            // Status indicator
                             Image(
                                 systemName: build.wasSuccessful
                                     ? "checkmark.circle.fill" : "xmark.circle.fill"
@@ -141,7 +117,7 @@ struct InlineProjectDetailView: View {
                                 .foregroundColor(.primary)
 
                             Text(
-                                InlineProjectDetailView.buildDurationFormatter.string(
+                                BuildTime.duration.string(
                                     from: build.duration) ?? String(format: "%.1fs", build.duration)
                             )
                             .font(.system(size: 11))
@@ -149,7 +125,7 @@ struct InlineProjectDetailView: View {
 
                             Spacer()
 
-                            Text(timeAgoString(from: build.completedAt))
+                            Text(BuildTime.age(of: build.completedAt))
                                 .font(.system(size: 11))
                                 .foregroundColor(.secondary)
                         }
@@ -163,20 +139,5 @@ struct InlineProjectDetailView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Color.primary.opacity(0.02))
-    }
-
-    private func timeAgoString(from date: Date) -> String {
-        let elapsed = Date().timeIntervalSince(date)
-        if elapsed < 0 {
-            return "now"
-        } else if elapsed < 60 {
-            return "\(Int(elapsed))s ago"
-        } else if elapsed < 3600 {
-            return "\(Int(elapsed / 60))m ago"
-        } else if elapsed < 86400 {
-            return "\(Int(elapsed / 3600))h ago"
-        } else {
-            return "\(Int(elapsed / 86400))d ago"
-        }
     }
 }

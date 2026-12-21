@@ -1,62 +1,21 @@
-//
-//  ProjectRowViews.swift
-//  Poltergeist
-//
-
 import SwiftUI
 
 struct ModernProjectRow: View {
     let project: Project
-    let buildQueue: BuildQueueInfo
     let isHovered: Bool
     let isExpanded: Bool
 
-    // Formatter for build durations
-    static let buildDurationFormatter: DateComponentsFormatter = {
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = [.hour, .minute, .second]
-        formatter.maximumUnitCount = 2
-        return formatter
-    }()
-
     private var timeSinceLastBuild: String {
-        guard
-            let mostRecentBuild = project.targets.values
-                .compactMap({ $0.lastBuild })
-                .max(by: { $0.timestamp < $1.timestamp })
+        guard let latest = project.targets.values.compactMap({ $0.lastBuild?.timestamp }).max()
         else {
             return "No builds yet"
         }
-
-        let now = Date()
-        let timeDifference = now.timeIntervalSince(mostRecentBuild.timestamp)
-
-        // If timestamp is in the future (clock skew), show "just now"
-        if timeDifference < 0 {
-            return "just now"
-        }
-
-        // Use a custom formatter to ensure we always show past tense
-        if timeDifference < 60 {
-            return "just now"
-        } else if timeDifference < 3600 {
-            let minutes = Int(timeDifference / 60)
-            return "\(minutes)m ago"
-        } else if timeDifference < 86400 {
-            let hours = Int(timeDifference / 3600)
-            return "\(hours)h ago"
-        } else {
-            let days = Int(timeDifference / 86400)
-            return "\(days)d ago"
-        }
+        return BuildTime.age(of: latest, showSeconds: false)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Main content
             HStack(alignment: .top, spacing: 12) {
-                // Status icon
                 ZStack {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(Color(project.overallStatus.color).opacity(0.15))
@@ -69,7 +28,6 @@ struct ModernProjectRow: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    // Project name and path
                     VStack(alignment: .leading, spacing: 2) {
                         Text(project.name)
                             .font(.system(size: 14, weight: .semibold))
@@ -88,7 +46,6 @@ struct ModernProjectRow: View {
                         }
                     }
 
-                    // Targets with build info
                     HStack(spacing: 8) {
                         ForEach(project.sortedTargets, id: \.key) { target, state in
                             ModernTargetBadge(name: target, state: state)
@@ -96,7 +53,6 @@ struct ModernProjectRow: View {
 
                         Spacer()
 
-                        // Last build time
                         HStack(spacing: 4) {
                             Image(systemName: "clock")
                                 .font(.system(size: 10))
@@ -109,7 +65,6 @@ struct ModernProjectRow: View {
 
                 Spacer()
 
-                // Chevron
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(Color.secondary.opacity(0.5))
@@ -135,15 +90,6 @@ struct ModernTargetBadge: View {
     let name: String
     let state: TargetState
 
-    // Formatter for build durations
-    static let buildDurationFormatter: DateComponentsFormatter = {
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = [.hour, .minute, .second]
-        formatter.maximumUnitCount = 2
-        return formatter
-    }()
-
     private var config: (icon: String, color: Color, isAnimating: Bool) {
         if !state.isActive {
             return ("moon.zzz", .gray, false)
@@ -159,7 +105,6 @@ struct ModernTargetBadge: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            // Show custom icon if available, otherwise show status icon
             if let customIcon = state.icon {
                 Image(nsImage: customIcon)
                     .resizable()
@@ -176,7 +121,7 @@ struct ModernTargetBadge: View {
 
             if let buildTime = state.lastBuild?.buildTime {
                 let formattedTime =
-                    ModernTargetBadge.buildDurationFormatter.string(from: buildTime)
+                    BuildTime.duration.string(from: buildTime)
                     ?? String(format: "%.1fs", buildTime)
                 Text("(\(formattedTime))")
                     .font(.system(size: 10))

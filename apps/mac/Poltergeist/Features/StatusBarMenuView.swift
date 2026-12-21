@@ -1,25 +1,13 @@
-//
-//  StatusBarMenuView.swift
-//  Poltergeist
-//
-
 import SwiftUI
 
-/// Modern status bar menu view using environment injection and @Observable patterns
 struct StatusBarMenuView: View {
-    // Modern dependency injection using environment
     @Environment(ProjectMonitor.self) private var projectMonitor
-    @Environment(Preferences.self) private var preferences
-
-    let onDismiss: () -> Void
-
     @State private var expandedProjectIds: Set<String> = []
     @State private var hoveredProjectId: String?
 
     var body: some View {
         let currentProjectIds = Set(projectMonitor.projects.map { $0.id })
         VStack(spacing: 0) {
-            // Modern header with material background
             HStack(spacing: 12) {
                 Image("StatusBarIcon")
                     .resizable()
@@ -31,7 +19,6 @@ struct StatusBarMenuView: View {
                     Text("Poltergeist Monitor")
                         .font(.system(size: 15, weight: .semibold))
 
-                    // Build queue status
                     if projectMonitor.buildQueue.hasActivity {
                         HStack(spacing: 4) {
                             if !projectMonitor.buildQueue.activeBuilds.isEmpty {
@@ -77,19 +64,10 @@ struct StatusBarMenuView: View {
 
                     Divider()
 
-                    if #available(macOS 14.0, *) {
-                        SettingsLink {
-                            Label("Settings...", systemImage: "gear")
-                        }
-                        .keyboardShortcut(",", modifiers: .command)
-                    } else {
-                        Button(action: {
-                            // Fallback for macOS < 14.0 (though we require 14.0+)
-                        }) {
-                            Label("Settings... (requires macOS 14.0+)", systemImage: "gear")
-                        }
-                        .disabled(true)
+                    SettingsLink {
+                        Label("Settings...", systemImage: "gear")
                     }
+                    .keyboardShortcut(",", modifiers: .command)
 
                     Divider()
 
@@ -113,13 +91,11 @@ struct StatusBarMenuView: View {
                 }
             )
 
-            // Content area
             if projectMonitor.projects.isEmpty {
                 EmptyStateView()
             } else {
                 ScrollView {
                     LazyVStack(spacing: 12) {
-                        // Active builds section (when present)
                         if !projectMonitor.buildQueue.activeBuilds.isEmpty {
                             BuildQueueSectionView(
                                 title: "Active Builds",
@@ -129,7 +105,6 @@ struct StatusBarMenuView: View {
                             )
                         }
 
-                        // Queued builds section (when present)
                         if !projectMonitor.buildQueue.queuedBuilds.isEmpty {
                             BuildQueueSectionView(
                                 title: "Build Queue",
@@ -139,7 +114,6 @@ struct StatusBarMenuView: View {
                             )
                         }
 
-                        // Recent builds section (when present and no active builds)
                         if projectMonitor.buildQueue.activeBuilds.isEmpty
                             && !projectMonitor.buildQueue.recentBuilds.isEmpty
                         {
@@ -152,12 +126,10 @@ struct StatusBarMenuView: View {
                             )
                         }
 
-                        // Project list
                         ForEach(projectMonitor.projects) { project in
                             VStack(spacing: 0) {
                                 ModernProjectRow(
                                     project: project,
-                                    buildQueue: projectMonitor.buildQueue,
                                     isHovered: hoveredProjectId == project.id,
                                     isExpanded: expandedProjectIds.contains(project.id)
                                 )
@@ -182,7 +154,6 @@ struct StatusBarMenuView: View {
                                     )
                                 }
 
-                                // Inline expanded detail view
                                 if expandedProjectIds.contains(project.id) {
                                     InlineProjectDetailView(
                                         project: project,
@@ -217,7 +188,6 @@ struct StatusBarMenuView: View {
         )
         .edgesIgnoringSafeArea(.all)
         .onChange(of: currentProjectIds) { _, newValue in
-            // Remove expanded state for projects that no longer exist
             expandedProjectIds = expandedProjectIds.intersection(newValue)
         }
     }
