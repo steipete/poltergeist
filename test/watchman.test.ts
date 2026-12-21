@@ -1,63 +1,32 @@
-// Tests for Watchman integration
-
+import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Logger } from "../src/logger.js";
 import { WatchmanClient } from "../src/watchman.js";
+import { createMockLogger } from "./helpers.js";
 
-// Mock the watchman wrapper instead of fb-watchman directly
-vi.mock("../src/utils/watchman-wrapper.js", () => {
-  const mockWatchmanInstance = {
-    on: vi.fn(),
-    command: vi.fn(),
+function createTransport() {
+  return Object.assign(new EventEmitter(), {
+    command: vi.fn((args: unknown[], done: (error: Error | null, response: unknown) => void) => {
+      if (args[0] === "watch-project") return done(null, { watch: args[1] });
+      if (args[0] === "clock") return done(null, { clock: "c:1:2" });
+      done(null, {});
+    }),
     end: vi.fn(),
-    removeListener: vi.fn(),
-    capabilityCheck: vi.fn(),
-  };
+    capabilityCheck: vi.fn((_caps: unknown, done: (error: Error | null) => void) => done(null)),
+  });
+}
 
-  return {
-    createWatchmanClient: vi.fn(() => mockWatchmanInstance),
-    WatchmanClientWrapper: vi.fn(() => mockWatchmanInstance),
-  };
-});
+let mockWatchmanInstance: ReturnType<typeof createTransport>;
+const factory = vi.hoisted(() => vi.fn());
+vi.mock("../src/utils/watchman-wrapper.js", () => ({ createWatchmanClient: factory }));
 
-describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
+describe("WatchmanClient", () => {
   let client: WatchmanClient;
-  let mockLogger: Logger;
-  let mockWatchmanInstance: {
-    capabilityCheck: ReturnType<typeof vi.fn>;
-    command: ReturnType<typeof vi.fn>;
-    on: ReturnType<typeof vi.fn>;
-    removeListener: ReturnType<typeof vi.fn>;
-    end: ReturnType<typeof vi.fn>;
-  };
+  const mockLogger = createMockLogger();
 
-  beforeEach(async () => {
+  beforeEach(() => {
     vi.clearAllMocks();
-
-    // Mock logger
-    mockLogger = {
-      info: vi.fn(),
-      error: vi.fn(),
-      warn: vi.fn(),
-      debug: vi.fn(),
-      success: vi.fn(),
-    };
-
-    // Import the mock after clearing
-    const { createWatchmanClient } = await import("../src/utils/watchman-wrapper.js");
-
-    // Get the mock instance
-    mockWatchmanInstance = createWatchmanClient() as any;
-
-    // Setup default mock behaviors
-    mockWatchmanInstance.capabilityCheck = vi.fn((_caps, callback) => {
-      callback(null);
-    });
-
-    mockWatchmanInstance.command = vi.fn((_cmd, callback) => {
-      callback(null, {});
-    });
-
+    mockWatchmanInstance = createTransport();
+    factory.mockImplementation(createTransport).mockReturnValueOnce(mockWatchmanInstance);
     client = new WatchmanClient(mockLogger);
   });
 
@@ -81,11 +50,6 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
         "Watchman capability check failed: Connection failed",
       );
     });
-
-    it("should set up error and end event handlers", () => {
-      expect(mockWatchmanInstance.on).toHaveBeenCalledWith("error", expect.any(Function));
-      expect(mockWatchmanInstance.on).toHaveBeenCalledWith("end", expect.any(Function));
-    });
   });
 
   describe("Watch Operations", () => {
@@ -96,15 +60,6 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
 
     it("should watch a project successfully", async () => {
       const projectPath = "/test/project";
-
-      mockWatchmanInstance.command.mockImplementation((args, callback) => {
-        if (args[0] === "watch-project") {
-          callback(null, {
-            watch: projectPath,
-            relative_path: null,
-          });
-        }
-      });
 
       await client.watchProject(projectPath);
 
@@ -132,14 +87,6 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
 
   describe("Subscriptions", () => {
     beforeEach(async () => {
-      mockWatchmanInstance.command.mockImplementation((args, callback) => {
-        if (args[0] === "watch-project") {
-          callback(null, { watch: "/test/project" });
-        } else if (args[0] === "subscribe") {
-          callback(null, {});
-        }
-      });
-
       await client.connect();
       await client.watchProject("/test/project");
       vi.clearAllMocks();
@@ -207,20 +154,6 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
 
     it("should handle file change events", async () => {
       const callback = vi.fn();
-      let subscriptionHandler:
-        | ((resp: {
-            subscription: string;
-            files: Array<{ name: string; exists: boolean; new: boolean }>;
-          }) => void)
-        | undefined;
-
-      // Capture the subscription handler
-      mockWatchmanInstance.on.mockImplementation((event, handler) => {
-        if (event === "subscription") {
-          subscriptionHandler = handler;
-        }
-      });
-
       await client.subscribe(
         "/test/project",
         "test-subscription",
@@ -231,8 +164,7 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
         callback,
       );
 
-      // Simulate file change event
-      subscriptionHandler({
+      mockWatchmanInstance.emit("subscription", {
         subscription: "test-subscription",
         files: [
           { name: "src/index.js", exists: true, new: true },
@@ -249,22 +181,11 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
 
   describe("Unsubscribe", () => {
     beforeEach(async () => {
-      mockWatchmanInstance.command.mockImplementation((args, callback) => {
-        if (args[0] === "watch-project") {
-          callback(null, { watch: "/test/project" });
-        } else if (args[0] === "subscribe") {
-          callback(null, {});
-        } else if (args[0] === "unsubscribe") {
-          callback(null, {});
-        }
-      });
-
       await client.connect();
       await client.watchProject("/test/project");
     });
 
     it("should unsubscribe from watches", async () => {
-      // First subscribe
       await client.subscribe(
         "/test/project",
         "test-subscription",
@@ -287,7 +208,6 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
     });
 
     it("should handle unsubscribe errors gracefully", async () => {
-      // First subscribe
       await client.subscribe(
         "/test/project",
         "test-subscription",
@@ -304,7 +224,6 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
         }
       });
 
-      // Should not throw
       await expect(client.unsubscribe("test-subscription")).resolves.toBeUndefined();
 
       expect(mockLogger.warn).toHaveBeenCalledWith(
@@ -315,24 +234,11 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
 
   describe("Disconnect", () => {
     beforeEach(async () => {
-      mockWatchmanInstance.command.mockImplementation((args, callback) => {
-        if (args[0] === "watch-project") {
-          callback(null, { watch: "/test/project" });
-        } else if (args[0] === "subscribe") {
-          callback(null, {});
-        } else if (args[0] === "unsubscribe") {
-          callback(null, {});
-        } else if (args[0] === "watch-del") {
-          callback(null, {});
-        }
-      });
-
       await client.connect();
       await client.watchProject("/test/project");
     });
 
     it("should disconnect cleanly", async () => {
-      // Add a subscription
       await client.subscribe(
         "/test/project",
         "test-subscription",
@@ -368,12 +274,6 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
     });
 
     it("should report connected after watching a project", async () => {
-      mockWatchmanInstance.command.mockImplementation((args, callback) => {
-        if (args[0] === "watch-project") {
-          callback(null, { watch: "/test/project" });
-        }
-      });
-
       await client.connect();
       await client.watchProject("/test/project");
 
@@ -386,13 +286,8 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
       const errorHandler = vi.fn();
       client.on("error", errorHandler);
 
-      // Trigger error event
-      const errorCallback = mockWatchmanInstance.on.mock.calls.find(
-        (call) => call[0] === "error",
-      )?.[1];
-
       const testError = new Error("Test error");
-      errorCallback?.(testError);
+      mockWatchmanInstance.emit("error", testError);
 
       expect(mockLogger.error).toHaveBeenCalledWith("Watchman client error:", testError);
       expect(errorHandler).toHaveBeenCalledWith(testError);
@@ -402,10 +297,7 @@ describe.skipIf(process.env.CI === "true")("WatchmanClient", () => {
       const disconnectHandler = vi.fn();
       client.on("disconnected", disconnectHandler);
 
-      // Trigger end event
-      const endCallback = mockWatchmanInstance.on.mock.calls.find((call) => call[0] === "end")?.[1];
-
-      endCallback?.();
+      mockWatchmanInstance.emit("end");
 
       expect(mockLogger.error).toHaveBeenCalledWith("Watchman connection ended unexpectedly");
       expect(disconnectHandler).toHaveBeenCalled();

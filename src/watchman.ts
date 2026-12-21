@@ -18,6 +18,8 @@ export interface WatchSubscription {
   settle?: number;
 }
 
+const initialClockTimeoutMs = 3000;
+
 export class WatchmanClient extends EventEmitter {
   private readonly client: ReturnType<typeof createWatchmanClient>;
   private watchRoot?: string;
@@ -69,56 +71,43 @@ export class WatchmanClient extends EventEmitter {
   }
 
   async watchProject(projectRoot: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.client.command(["watch-project", projectRoot], (error: Error | null, resp?: unknown) => {
-        if (error) {
-          reject(new Error(`Failed to watch project: ${error.message}`));
-          return;
-        }
-
-        const watchResp = resp as { watch: string };
-        this.watchRoot = watchResp.watch;
-        this.logger.info(`Watching project at: ${this.watchRoot}`);
-
-        let settled = false;
-        const finish = () => {
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
-        };
-
-        try {
-          this.client.command(
-            ["clock", this.watchRoot],
-            (clockError: Error | null, clockResp?: unknown) => {
-              if (clockError) {
-                this.logger.warn(`Failed to get initial clock: ${clockError.message}`);
-                finish();
-                return;
-              }
-
-              const clockData = clockResp as { clock?: string };
-              if (clockData?.clock) {
-                this.clock = clockData.clock;
-                this.logger.debug(`Initial clock obtained: ${this.clock}`);
-              }
-              finish();
-            },
-          );
-
-          setTimeout(() => {
-            if (!settled) {
-              this.logger.debug("Clock request did not respond, continuing without initial clock");
-              finish();
-            }
-          }, 0);
-        } catch (clockError) {
-          this.logger.debug(`Clock request threw synchronously: ${clockError}`);
-          finish();
-        }
+    const root = await new Promise<string>((resolve, reject) => {
+      this.client.command(["watch-project", projectRoot], (error, response) => {
+        if (error) reject(new Error(`Failed to watch project: ${error.message}`));
+        else if (typeof response?.watch === "string") resolve(response.watch);
+        else reject(new Error("Watchman did not return a project root"));
       });
     });
+    this.watchRoot = root;
+    this.logger.info(`Watching project at: ${root}`);
+    this.clock = await this.initialClock(root);
+  }
+
+  private async initialClock(root: string): Promise<string | undefined> {
+    // fb-watchman serializes commands. A stalled clock must not block subscribe.
+    const client = createWatchmanClient();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const clock = await new Promise<string | undefined>((resolve, reject) => {
+        timer = setTimeout(() => resolve(undefined), initialClockTimeoutMs);
+        client.on("error", reject);
+        void client.command(["clock", root], (error, response) => {
+          if (error) reject(error);
+          else resolve(response?.clock);
+        });
+      });
+      if (clock) this.logger.debug(`Initial clock obtained: ${clock}`);
+      else this.logger.debug("Clock request did not respond, continuing without initial clock");
+      return clock;
+    } catch (error) {
+      this.logger.warn(
+        `Failed to get initial clock: ${error instanceof Error ? error.message : error}`,
+      );
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+      await client.end();
+    }
   }
 
   async subscribe(

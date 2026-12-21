@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Wait for Watchman’s initial clock before subscribing so startup does not accidentally request a full scan or reuse a late response.
 - Show failed CLI builds and targets without application metadata correctly in the macOS monitor.
 - Deliver concurrent startup notifications, preserve the first build process error, and prevent false passes in the panel for failed Swift, Jest and Vitest scripts.
 - Keep every requested CMake source directory under watch when paths vary in more than one segment or contain punctuation.
