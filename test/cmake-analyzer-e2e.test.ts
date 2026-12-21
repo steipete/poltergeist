@@ -1,7 +1,7 @@
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { describe, expect, it } from "vitest";
-import { CMakeAnalyzer } from "../src/utils/cmake-analyzer.js";
+import { CMakeProjectAnalyzer } from "../src/utils/cmake-analyzer.js";
 import type { CommandRunner, RunResult } from "../src/utils/command-runner.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -15,13 +15,13 @@ class StubRunner implements CommandRunner {
   }
 }
 
-describe("CMakeAnalyzer end-to-end with fixture project", () => {
+describe("CMakeProjectAnalyzer end-to-end with fixture project", () => {
   const projectRoot = join(__dirname, "../test-cmake");
 
   const helpOutput = `\nThe following are some of the valid targets\n... test-cmake\n... libtest-cmake\n`;
 
   it("produces merged targets and watch patterns for fixture", async () => {
-    const analyzer = new CMakeAnalyzer(projectRoot, new StubRunner(helpOutput));
+    const analyzer = new CMakeProjectAnalyzer(projectRoot, new StubRunner(helpOutput));
     const analysis = await analyzer.analyzeProject({ autoConfigure: false });
 
     expect(analysis.generator).toBe("Ninja");
