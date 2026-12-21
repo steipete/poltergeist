@@ -30,7 +30,7 @@ export function createMockLogger(): Logger {
 /**
  * Create a mock Watchman client with EventEmitter capabilities
  */
-export function createMockWatchmanClient(): IWatchmanClient & EventEmitter {
+function createMockWatchmanClient(): IWatchmanClient & EventEmitter {
   const client = new EventEmitter() as IWatchmanClient & EventEmitter;
   client.connect = vi.fn().mockResolvedValue(undefined);
   client.disconnect = vi.fn().mockResolvedValue(undefined);
@@ -44,7 +44,7 @@ export function createMockWatchmanClient(): IWatchmanClient & EventEmitter {
 /**
  * Create a mock Watchman config manager
  */
-export function createMockWatchmanConfigManager(): IWatchmanConfigManager {
+function createMockWatchmanConfigManager(): IWatchmanConfigManager {
   return {
     ensureConfigUpToDate: vi.fn().mockResolvedValue(undefined),
     suggestOptimizations: vi.fn().mockResolvedValue([]),
@@ -76,13 +76,7 @@ export function createMockStateManager(): IStateManager {
     }),
     readState: vi.fn().mockResolvedValue(null),
     updateState: vi.fn().mockResolvedValue(undefined),
-    updateBuildStatus: vi.fn().mockImplementation(async (...args: any[]) => {
-      if (process.env.VITEST && process.env.DEBUG_WAITS) {
-        // eslint-disable-next-line no-console
-        console.log("updateBuildStatus", ...args);
-      }
-      return undefined;
-    }),
+    updateBuildStatus: vi.fn().mockResolvedValue(undefined),
     forceUnlock: vi.fn().mockResolvedValue(false),
     removeState: vi.fn().mockResolvedValue(undefined),
     isLocked: vi.fn().mockResolvedValue(false),
@@ -104,25 +98,18 @@ export function createMockBuilder(
     buildDuration?: number;
   } = {},
 ): BaseBuilder {
-  const { delay = 50, shouldFail = false, buildDuration = 100 } = options;
-
+  const { delay = 0, shouldFail = false, buildDuration = 100 } = options;
   const mockBuilder = {
-    build: vi.fn().mockImplementation(
-      () =>
-        new Promise((resolve) =>
-          setTimeout(
-            () =>
-              resolve({
-                status: shouldFail ? "failure" : "success",
-                targetName,
-                timestamp: new Date().toISOString(),
-                duration: buildDuration,
-                ...(shouldFail && { error: "Mock build failure" }),
-              } as BuildStatus),
-            delay,
-          ),
-        ),
-    ),
+    build: vi.fn(async (): Promise<BuildStatus> => {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      return {
+        status: shouldFail ? "failure" : "success",
+        targetName,
+        timestamp: new Date().toISOString(),
+        duration: buildDuration,
+        ...(shouldFail && { error: "Mock build failure" }),
+      };
+    }),
     validate: vi.fn().mockResolvedValue(undefined),
     stop: vi.fn(),
     getOutputInfo: vi.fn().mockReturnValue(`Built ${targetName}`),
@@ -135,17 +122,7 @@ export function createMockBuilder(
     currentProcess: undefined,
   };
 
-  // Set the prototype to BaseBuilder
-  Object.setPrototypeOf(mockBuilder, Object.create(Object.getPrototypeOf({} as BaseBuilder)));
-
   return mockBuilder as BaseBuilder;
-}
-
-/**
- * Create a mock builder that completes immediately (no delay)
- */
-export function createInstantMockBuilder(targetName: string, shouldFail = false): BaseBuilder {
-  return createMockBuilder(targetName, { delay: 0, shouldFail });
 }
 
 /**
@@ -208,11 +185,11 @@ export function createControllableMockBuilder(targetName: string): {
 /**
  * Create a mock builder factory that tracks created builders
  */
-export interface MockBuilderFactory extends IBuilderFactory {
+interface MockBuilderFactory extends IBuilderFactory {
   builders: Map<string, BaseBuilder>;
 }
 
-export function createMockBuilderFactory(): MockBuilderFactory {
+function createMockBuilderFactory(): MockBuilderFactory {
   const builders = new Map<string, BaseBuilder>();
 
   return {
@@ -343,31 +320,4 @@ export function createTestHarness(configOverrides?: Partial<PoltergeistConfig>):
     stateManager: deps.stateManager,
     builderFactory: deps.builderFactory as MockBuilderFactory,
   };
-}
-
-/**
- * Assert that a builder was called with expected files
- */
-export function expectBuilderCalledWith(
-  builder: BaseBuilder,
-  expectedFiles: string[],
-  callIndex = 0,
-): void {
-  expect(builder.build).toHaveBeenCalledTimes(callIndex + 1);
-  const call = vi.mocked(builder.build).mock.calls[callIndex];
-  expect(call?.[0]).toEqual(expectedFiles);
-}
-
-/**
- * Assert build status
- */
-export function expectBuildStatus(
-  buildStatus: BuildStatus,
-  expectedStatus: "success" | "failure" | "building",
-  targetName?: string,
-): void {
-  expect(buildStatus.status).toBe(expectedStatus);
-  if (targetName) {
-    expect(buildStatus.targetName).toBe(targetName);
-  }
 }

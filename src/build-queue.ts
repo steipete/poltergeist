@@ -1,5 +1,3 @@
-// Intelligent Build Queue with Priority Management
-
 import type { BaseBuilder } from "./builders/index.js";
 import { outputForBuild } from "./core/build-context.js";
 import type { Logger } from "./logger.js";
@@ -18,7 +16,6 @@ interface QueuedBuild extends BuildRequest {
 
 interface RunningBuild {
   request: QueuedBuild;
-  promise: Promise<BuildStatus>;
   startTime: number;
 }
 
@@ -29,16 +26,18 @@ export class IntelligentBuildQueue {
   private notifier?: BuildNotifier;
   private onBuildComplete?: (result: BuildStatus, request: QueuedBuild) => Promise<void> | void;
 
-  // Queue state
   private pendingQueue: QueuedBuild[] = [];
   private runningBuilds: Map<string, RunningBuild> = new Map();
-  private pendingRebuilds: Set<string> = new Set();
-  private pendingChangeFiles: Map<string, string[]> = new Map();
-  private targetBuilders: Map<string, BaseBuilder> = new Map();
-  private targets: Map<string, Target> = new Map();
-  private registrationIds = new Map<string, symbol>();
+  private pendingChangeFiles = new Map<string, Set<string>>();
+  private registrations = new Map<
+    string,
+    {
+      target: Target;
+      builder: BaseBuilder;
+      registration: symbol;
+    }
+  >();
 
-  // Statistics
   private queueStats = {
     totalBuilds: 0,
     successfulBuilds: 0,
@@ -61,15 +60,10 @@ export class IntelligentBuildQueue {
     this.onBuildComplete = onBuildComplete;
   }
 
-  /**
-   * Register a target with its builder
-   */
   public registerTarget(target: Target, builder: BaseBuilder): void {
-    if (!this.registrationIds.has(target.name)) {
-      this.registrationIds.set(target.name, Symbol(target.name));
-    }
-    this.targetBuilders.set(target.name, builder);
-    this.targets.set(target.name, target);
+    // Updates keep outstanding retries. Removing a target ends that registration.
+    const registration = this.registrations.get(target.name)?.registration ?? Symbol(target.name);
+    this.registrations.set(target.name, { target, builder, registration });
     for (const request of this.pendingQueue) {
       if (request.target.name === target.name) {
         request.target = target;
@@ -81,32 +75,18 @@ export class IntelligentBuildQueue {
 
   public unregisterTarget(name: string): void {
     this.cancelPendingBuilds(name);
-    this.pendingRebuilds.delete(name);
-    this.pendingChangeFiles.delete(name);
-    this.targetBuilders.delete(name);
-    this.targets.delete(name);
-    this.registrationIds.delete(name);
+    this.registrations.delete(name);
   }
 
-  /**
-   * Handles file change events and schedules builds for affected targets.
-   * Uses priority engine to record changes and calculate build priorities.
-   * Ensures deduplication - multiple changes to same target merge into single build.
-   */
   public async onFileChanged(files: string[], targets: Target[]): Promise<void> {
-    // Record change events for priority calculation
-    const changeEvents = this.priorityEngine.recordChange(files, targets);
-
-    // Find affected targets
     const affectedTargets = new Set<Target>();
-    for (const event of changeEvents) {
-      for (const targetName of event.affectedTargets) {
-        const target = targets.find((t) => t.name === targetName);
-        if (target) {
-          affectedTargets.add(target);
-        }
+    for (const event of this.priorityEngine.recordChange(files, targets)) {
+      for (const name of event.affectedTargets) {
+        const target = targets.find((candidate) => candidate.name === name);
+        if (target) affectedTargets.add(target);
       }
     }
+
     if (affectedTargets.size === 0) {
       // Fallback: if change matcher can't map files, assume all provided targets were affected.
       for (const target of targets) {
@@ -118,12 +98,10 @@ export class IntelligentBuildQueue {
       `File changes detected: ${files.length} files affected ${affectedTargets.size} targets`,
     );
 
-    // Schedule builds for affected targets
     for (const target of affectedTargets) {
       await this.scheduleTargetBuild(target, files);
     }
 
-    // Process the queue
     this.processQueue();
   }
 
@@ -135,47 +113,32 @@ export class IntelligentBuildQueue {
     this.processQueue();
   }
 
-  /**
-   * Schedule a build for a specific target
-   */
   private async scheduleTargetBuild(target: Target, triggeringFiles: string[]): Promise<void> {
     const targetName = target.name;
 
-    // Concurrent build protection: if target already building,
-    // mark for rebuild instead of queuing duplicate
     if (this.runningBuilds.has(targetName)) {
-      this.pendingRebuilds.add(targetName);
-      const existing = this.pendingChangeFiles.get(targetName) ?? [];
-      const merged = [...new Set([...existing, ...triggeringFiles])];
-      this.pendingChangeFiles.set(targetName, merged);
+      const pending = this.pendingChangeFiles.get(targetName) ?? new Set<string>();
+      for (const file of triggeringFiles) pending.add(file);
+      this.pendingChangeFiles.set(targetName, pending);
       this.logger.debug(`Target ${targetName} already building, marked for rebuild`);
       return;
     }
 
-    // Calculate priority
     const priority = this.priorityEngine.calculatePriority(target, triggeringFiles);
-
-    // Check if already queued
-    const existingIndex = this.pendingQueue.findIndex((req) => req.target.name === targetName);
-
-    if (existingIndex >= 0) {
-      // Build deduplication: merge multiple change events for same target
-      // Update priority and combine triggering files
-      const existing = this.pendingQueue[existingIndex];
+    const existing = this.pendingQueue.find((req) => req.target.name === targetName);
+    if (existing) {
       existing.priority = priority.score;
       existing.triggeringFiles = [...new Set([...existing.triggeringFiles, ...triggeringFiles])];
       existing.timestamp = Date.now();
 
-      // Re-sort queue to maintain priority order
       this.sortQueue();
 
       this.logger.debug(
         `Updated existing queue entry for ${targetName} with priority ${priority.score.toFixed(2)}`,
       );
     } else {
-      // Add new build request
-      const builder = this.targetBuilders.get(targetName);
-      if (!builder) {
+      const current = this.registrations.get(targetName);
+      if (!current) {
         this.logger.error(`No builder registered for target: ${targetName}`);
         return;
       }
@@ -186,8 +149,8 @@ export class IntelligentBuildQueue {
         timestamp: Date.now(),
         triggeringFiles,
         id: this.generateRequestId(),
-        builder,
-        registration: this.registrationIds.get(targetName)!,
+        builder: current.builder,
+        registration: current.registration,
         retryCount: 0,
       };
 
@@ -233,9 +196,6 @@ export class IntelligentBuildQueue {
     );
   }
 
-  /**
-   * Start building a queued request
-   */
   private async startBuild(request: QueuedBuild): Promise<void> {
     const targetName = request.target.name;
     const startTime = Date.now();
@@ -248,23 +208,9 @@ export class IntelligentBuildQueue {
     this.logger.info(`Starting build for ${targetName} (priority: ${request.priority.toFixed(2)})`);
 
     try {
-      // Create build promise
-      const buildPromise = this.executeBuild(request);
-
-      // Track running build
-      const runningBuild: RunningBuild = {
-        request,
-        promise: buildPromise,
-        startTime,
-      };
-
-      this.runningBuilds.set(targetName, runningBuild);
-
-      // Wait for completion
-      const result = await buildPromise;
-
-      // Handle completion
-      await this.handleBuildCompletion(targetName, result, startTime, request);
+      const build = this.executeBuild(request);
+      this.runningBuilds.set(targetName, { request, startTime });
+      await this.handleBuildCompletion(targetName, await build, request);
     } catch (error) {
       this.logger.error(`Build failed for ${targetName}: ${error}`);
 
@@ -277,11 +223,10 @@ export class IntelligentBuildQueue {
         duration: Date.now() - startTime,
       };
 
-      await this.handleBuildCompletion(targetName, failureResult, startTime, request);
+      await this.handleBuildCompletion(targetName, failureResult, request);
 
-      // Send exception notification if notifier is available
       if (this.notifier) {
-        const target = this.targets.get(targetName);
+        const target = this.registrations.get(targetName)?.target;
         const errorMessage = error instanceof Error ? error.message : String(error);
         await this.notifier.notifyBuildFailed(`${targetName} Error`, errorMessage, target?.icon);
       }
@@ -294,50 +239,25 @@ export class IntelligentBuildQueue {
   private async executeBuild(request: QueuedBuild): Promise<BuildStatus> {
     const { builder, triggeringFiles, target } = request;
 
-    // Get projectRoot from builder using public method
-    const projectRoot = builder.getProjectRoot();
-
-    // Build options for log capture
-    const buildOptions = {
+    return builder.build(triggeringFiles, {
       captureLogs: true,
-      logFile: FileSystemUtils.getLogFilePath(projectRoot, target.name),
-    };
-
-    // Execute the build
-    const buildPromise = builder.build(triggeringFiles, buildOptions);
-    const maybeVi = (
-      globalThis as {
-        vi?: { runAllTimersAsync?: () => Promise<void>; isFakeTimers?: () => boolean };
-      }
-    ).vi;
-    if (maybeVi?.runAllTimersAsync && maybeVi.isFakeTimers?.()) {
-      await maybeVi.runAllTimersAsync();
-    }
-    return await buildPromise;
+      logFile: FileSystemUtils.getLogFilePath(builder.getProjectRoot(), target.name),
+    });
   }
 
-  /**
-   * Handle build completion
-   */
   private async handleBuildCompletion(
     targetName: string,
     result: BuildStatus,
-    startTime: number,
     request: QueuedBuild,
   ): Promise<void> {
-    // Remove from running builds
     this.runningBuilds.delete(targetName);
 
-    // Record metrics
     this.priorityEngine.recordBuildResult(targetName, result);
-    this.updateStats(result, startTime);
+    this.updateStats(result);
     await this.onBuildComplete?.(result, request);
 
-    // Send notifications if notifier is available
     if (this.notifier) {
-      const target = this.targets.get(targetName);
-      const builder = this.targetBuilders.get(targetName);
-
+      const { target, builder } = this.registrations.get(targetName) ?? {};
       if (BuildStatusManager.isSuccess(result)) {
         if (process.env.DEBUG_WAITS) {
           // eslint-disable-next-line no-console
@@ -351,15 +271,6 @@ export class IntelligentBuildQueue {
         }
 
         await this.notifier.notifyBuildComplete(`${targetName} Built`, message, target?.icon);
-        if (process.env.DEBUG_WAITS) {
-          // eslint-disable-next-line no-console
-          console.log("notify call args", `${targetName} Built`, message, target?.icon);
-          // eslint-disable-next-line no-console
-          console.log(
-            "notify mock calls",
-            (this.notifier.notifyBuildComplete as any)?.mock?.calls ?? "no mock",
-          );
-        }
       } else if (BuildStatusManager.isFailure(result)) {
         if (process.env.DEBUG_WAITS) {
           // eslint-disable-next-line no-console
@@ -370,39 +281,24 @@ export class IntelligentBuildQueue {
       }
     }
 
-    // Handle pending rebuilds: files changed while target was building
-    if (this.pendingRebuilds.has(targetName)) {
-      this.pendingRebuilds.delete(targetName);
-
-      // Find target and reschedule with latest changes
-      const target = Array.from(this.targetBuilders.keys()).find((name) => name === targetName);
-
-      if (target) {
-        const targetObj = this.findTargetByName(targetName);
-        if (targetObj) {
-          const pendingFiles = this.pendingChangeFiles.get(targetName) ?? request.triggeringFiles;
-          this.pendingChangeFiles.delete(targetName);
-          this.logger.info(`Rescheduling build for ${targetName} due to pending changes`);
-          this.scheduleTargetBuild(targetObj, pendingFiles);
-          this.processQueue();
-        }
-      }
+    const pending = this.pendingChangeFiles.get(targetName);
+    const current = this.registrations.get(targetName);
+    if (pending && current) {
+      this.pendingChangeFiles.delete(targetName);
+      this.logger.info(`Rescheduling build for ${targetName} due to pending changes`);
+      void this.scheduleTargetBuild(current.target, [...pending]);
+      this.processQueue();
     }
 
-    // Schedule automatic retry if configured and build failed
     if (BuildStatusManager.isFailure(result)) {
       this.tryScheduleRetry(request, result);
     }
 
     this.logger.info(`Build completed for ${targetName}: ${result.status} (${result.duration}ms)`);
 
-    // Continue processing queue
     this.processQueue();
   }
 
-  /**
-   * Get current queue status
-   */
   public getQueueStatus(): {
     pending: { target: string; priority: number; timestamp: number }[];
     running: { target: string; startTime: number; duration: number }[];
@@ -417,11 +313,7 @@ export class IntelligentBuildQueue {
     const now = Date.now();
 
     return {
-      pending: this.pendingQueue.map((req) => ({
-        target: req.target.name,
-        priority: req.priority,
-        timestamp: req.timestamp,
-      })),
+      pending: this.pendingStatus(),
       running: Array.from(this.runningBuilds.values()).map((build) => ({
         target: build.request.target.name,
         startTime: build.startTime,
@@ -431,31 +323,28 @@ export class IntelligentBuildQueue {
     };
   }
 
-  /**
-   * Get priority information for debugging
-   */
   public getPriorityInfo(): {
     focus: { target: string; percentage: number; multiplier: number }[];
     queue: { target: string; priority: number; timestamp: number }[];
   } {
     return {
       focus: this.priorityEngine.getFocusInfo(),
-      queue: this.pendingQueue.map((req) => ({
-        target: req.target.name,
-        priority: req.priority,
-        timestamp: req.timestamp,
-      })),
+      queue: this.pendingStatus(),
     };
   }
 
-  /**
-   * Cancel all pending builds for a target
-   */
+  private pendingStatus() {
+    return this.pendingQueue.map(({ target, priority, timestamp }) => ({
+      target: target.name,
+      priority,
+      timestamp,
+    }));
+  }
+
   public cancelPendingBuilds(targetName: string): number {
     const initialLength = this.pendingQueue.length;
     this.pendingQueue = this.pendingQueue.filter((req) => req.target.name !== targetName);
     const cancelled = initialLength - this.pendingQueue.length;
-    this.pendingRebuilds.delete(targetName);
     this.pendingChangeFiles.delete(targetName);
 
     if (cancelled > 0) {
@@ -465,19 +354,13 @@ export class IntelligentBuildQueue {
     return cancelled;
   }
 
-  /**
-   * Clear all queued builds
-   */
   public clearQueue(): void {
     const cancelled = this.pendingQueue.length;
     this.pendingQueue = [];
-    this.pendingRebuilds.clear();
     this.pendingChangeFiles.clear();
 
     this.logger.info(`Cleared queue (${cancelled} builds cancelled)`);
   }
-
-  // Private helper methods
 
   private sortQueue(): void {
     this.pendingQueue.sort((a, b) => b.priority - a.priority);
@@ -487,11 +370,7 @@ export class IntelligentBuildQueue {
     return `build-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   }
 
-  private findTargetByName(targetName: string): Target | undefined {
-    return this.targets.get(targetName);
-  }
-
-  private updateStats(result: BuildStatus, _startTime: number): void {
+  private updateStats(result: BuildStatus): void {
     this.queueStats.totalBuilds++;
 
     if (BuildStatusManager.isSuccess(result)) {
@@ -535,16 +414,18 @@ export class IntelligentBuildQueue {
 
     const registration = request.registration;
     setTimeout(() => {
-      // Updates retain identity; removing and re-adding a name starts a new lifetime.
-      if (this.registrationIds.get(target.name) !== registration) return;
-      const currentTarget = this.targets.get(target.name);
-      const currentBuilder = this.targetBuilders.get(target.name);
-      if (!currentTarget || !currentBuilder || (currentTarget.maxRetries ?? 0) < attemptNumber)
+      const current = this.registrations.get(target.name);
+      if (
+        current?.registration !== registration ||
+        (current.target.maxRetries ?? 0) < attemptNumber
+      ) {
         return;
+      }
+
       const retryRequest: QueuedBuild = {
         ...request,
-        target: currentTarget,
-        builder: currentBuilder,
+        target: current.target,
+        builder: current.builder,
         id: this.generateRequestId(),
         timestamp: Date.now(),
         retryCount: attemptNumber,

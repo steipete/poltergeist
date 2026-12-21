@@ -29,26 +29,14 @@ export class PriorityEngine {
     this.logger = logger;
   }
 
-  /**
-   * Calculates dynamic priority score for build scheduling based on:
-   * - Recent file change frequency (base score with exponential decay)
-   * - Focus detection (developer attention patterns over time)
-   * - Build success rate (reliability factor 0.5-1.0x)
-   * - Build time penalties (for serial execution mode)
-   *
-   * Higher scores indicate higher priority in the build queue.
-   * Score typically ranges from 0-500+ depending on activity.
-   */
   public calculatePriority(target: Target, affectedFiles: string[]): TargetPriority {
     const now = Date.now();
     const focusWindow = this.config.prioritization.focusDetectionWindow;
     const recentHistory = this.getRecentHistory(focusWindow);
 
-    // Analyze changes for this target
     const targetChanges = this.getTargetChanges(target.name, recentHistory);
     const directChanges = targetChanges.filter((c) => c.changeType === "direct");
 
-    // Calculate base metrics for priority algorithm
     const lastDirectChange =
       directChanges.length > 0 ? Math.max(...directChanges.map((c) => c.timestamp)) : 0;
     const directChangeFrequency = directChanges.length;
@@ -56,15 +44,14 @@ export class PriorityEngine {
     const avgBuildTime = this.getAverageBuildTime(target.name);
     const successRate = this.getBuildSuccessRate(target.name);
 
-    // Calculate priority score using weighted algorithm:
-    // 1. Base score from file changes (with exponential decay)
-    // 2. Focus multiplier (1.0x - 2.0x based on developer attention)
-    // 3. Success rate factor (50% base + 50% based on build reliability)
-    let score = this.calculateBaseScore(directChanges, affectedFiles, now);
-    score *= focusMultiplier;
-    score *= 0.5 + successRate * 0.5; // Ensures minimum 50% weight even for failing builds
+    const base = this.calculateBaseScore(
+      directChangeFrequency,
+      lastDirectChange,
+      affectedFiles.length,
+      now,
+    );
+    let score = base * focusMultiplier * (0.5 + successRate * 0.5);
 
-    // Apply build time penalty in serial mode
     if (this.config.parallelization === 1 && avgBuildTime > 30000) {
       score *= 0.8;
       this.logger.debug(`Applied build time penalty to ${target.name}: ${avgBuildTime}ms > 30s`);
@@ -95,14 +82,12 @@ export class PriorityEngine {
     const now = Date.now();
     const events: ChangeEvent[] = [];
 
-    // Return empty if no targets provided
     if (targets.length === 0) {
       this.logger.debug("No targets provided, skipping change recording");
       return events;
     }
 
     for (const file of files) {
-      // Filter out malformed file paths
       if (!file || file.trim().length === 0 || file.includes("//")) {
         this.logger.debug(`Skipping malformed file path: "${file}"`);
         continue;
@@ -110,28 +95,25 @@ export class PriorityEngine {
 
       const affectedTargets = this.getAffectedTargets(file, targets);
 
-      // Skip files that don't affect any targets
       if (affectedTargets.length === 0) {
         this.logger.debug(`File ${file} doesn't affect any targets, skipping`);
         continue;
       }
 
       const changeType = this.classifyChange(file, affectedTargets);
-      const impactWeight = this.calculateImpactWeight(file, changeType);
 
       const event: ChangeEvent = {
         file: file.trim(),
         timestamp: now,
         affectedTargets: affectedTargets.map((t) => t.name),
         changeType,
-        impactWeight,
+        impactWeight: { direct: 1, shared: 0.7, generated: 0.3 }[changeType],
       };
 
       events.push(event);
       this.changeHistory.push(event);
     }
 
-    // Clean old history
     this.cleanOldHistory();
 
     this.logger.debug(`Recorded ${events.length} change events`);
@@ -142,16 +124,11 @@ export class PriorityEngine {
    * Record build completion for metrics
    */
   public recordBuildResult(targetName: string, buildStatus: BuildStatus): void {
-    if (!this.targetMetrics.has(targetName)) {
-      this.targetMetrics.set(targetName, {
-        buildTimes: [],
-        buildSuccesses: 0,
-        buildAttempts: 0,
-      });
+    let metrics = this.targetMetrics.get(targetName);
+    if (!metrics) {
+      metrics = { buildTimes: [], buildSuccesses: 0, buildAttempts: 0 };
+      this.targetMetrics.set(targetName, metrics);
     }
-
-    const metrics = this.targetMetrics.get(targetName);
-    if (!metrics) return;
 
     if (buildStatus.duration) {
       metrics.buildTimes.push(buildStatus.duration);
@@ -192,55 +169,18 @@ export class PriorityEngine {
       .sort((a, b) => b.percentage - a.percentage);
   }
 
-  // Private methods
-
-  /**
-   * Calculates base priority score using exponential decay formula:
-   * - Direct changes: 100 points each * decay_factor
-   * - Recency bonus: 50 points * decay_factor
-   * - Current files: 25 points each (no decay)
-   *
-   * Decay factor = e^(-age_ms / decay_time) ensures recent changes
-   * have higher priority than older ones.
-   */
+  // Decay history and recency, but give the current trigger its full weight.
   private calculateBaseScore(
-    directChanges: ChangeEvent[],
-    affectedFiles: string[],
+    count: number,
+    lastChange: number,
+    fileCount: number,
     now: number,
   ): number {
-    let score = 0;
-
-    // Base score from direct changes (100 points each) with decay
-    if (directChanges.length > 0) {
-      const mostRecent = Math.max(...directChanges.map((c) => c.timestamp));
-      const ageMs = now - mostRecent;
-      const decayTime = this.config.prioritization.priorityDecayTime;
-
-      // Apply exponential decay: score decreases as changes get older
-      // Formula: e^(-age_ms / decay_time_ms)
-      const decayFactor = Math.exp(-ageMs / decayTime);
-      score += directChanges.length * 100 * decayFactor;
-
-      // Recency bonus rewards recent activity (also decayed)
-      const recencyBonus = 50 * decayFactor;
-      score += recencyBonus;
-    }
-
-    // Current file trigger bonus (no decay for immediate triggers)
-    const currentChanges = affectedFiles.length;
-    score += currentChanges * 25; // 25 points per current file
-
-    return score;
+    if (!count) return fileCount * 25;
+    const decay = Math.exp(-(now - lastChange) / this.config.prioritization.priorityDecayTime);
+    return count * 100 * decay + 50 * decay + fileCount * 25;
   }
 
-  /**
-   * Calculates focus multiplier based on developer attention patterns.
-   * Analyzes what percentage of recent changes affected this target:
-   * - 80%+ activity: 2.0x (strong focus)
-   * - 50%+ activity: 1.5x (moderate focus)
-   * - 30%+ activity: 1.2x (weak focus)
-   * - <30% activity: 1.0x (no focus)
-   */
   private calculateFocusMultiplier(targetName: string, recentHistory: ChangeEvent[]): number {
     if (recentHistory.length === 0) return 1.0;
 
@@ -269,17 +209,10 @@ export class PriorityEngine {
     );
   }
 
-  /**
-   * Classifies file changes to determine impact weight:
-   * - direct: affects single target (weight: 1.0)
-   * - shared: affects multiple targets (weight: 0.7)
-   * - generated: build artifacts, auto-generated files (weight: 0.3)
-   */
   private classifyChange(
     file: string,
     affectedTargets: Target[],
   ): "direct" | "shared" | "generated" {
-    // Check if it's a generated file
     if (
       file.includes("Version.swift") ||
       file.includes(".generated.") ||
@@ -289,27 +222,7 @@ export class PriorityEngine {
       return "generated";
     }
 
-    // Direct change affects only one target
-    if (affectedTargets.length === 1) {
-      return "direct";
-    }
-
-    // Shared change affects multiple targets
-    return "shared";
-  }
-
-  private calculateImpactWeight(
-    _file: string,
-    changeType: "direct" | "shared" | "generated",
-  ): number {
-    switch (changeType) {
-      case "direct":
-        return 1.0;
-      case "shared":
-        return 0.7;
-      case "generated":
-        return 0.3;
-    }
+    return affectedTargets.length === 1 ? "direct" : "shared";
   }
 
   private getTargetChanges(targetName: string, history: ChangeEvent[]): ChangeEvent[] {
@@ -341,7 +254,6 @@ export class PriorityEngine {
   }
 
   private cleanOldHistory(): void {
-    const cutoff = Date.now() - this.config.prioritization.priorityDecayTime;
-    this.changeHistory = this.changeHistory.filter((event) => event.timestamp > cutoff);
+    this.changeHistory = this.getRecentHistory(this.config.prioritization.priorityDecayTime);
   }
 }
