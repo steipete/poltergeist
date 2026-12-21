@@ -1,11 +1,8 @@
-// Poltergeist v1.0 - Smart Watchman configuration with project detection
-
 import { promises as fs } from "fs";
 import path from "path";
 import type { Logger } from "./logger.js";
 import type { PerformanceProfile, PoltergeistConfig, ProjectType } from "./types.js";
 
-const DIRECTORY_EXTENSION_GLOBS = new Set(["*.app", "*.dSYM", "*.egg-info", "*.framework"]);
 const FILE_EXTENSION_GLOBS = new Set([
   "*.7z",
   "*.a",
@@ -253,18 +250,13 @@ export class ConfigurationError extends Error {
   }
 }
 
-/**
- * Smart Watchman configuration manager - v1.0
- * Clean, modern, opinionated design for optimal performance
- */
 export class WatchmanConfigManager {
-  private projectRoot: string;
-  private logger: Logger;
-  private configPath: string;
+  private readonly configPath: string;
 
-  constructor(projectRoot: string, logger: Logger) {
-    this.projectRoot = projectRoot;
-    this.logger = logger;
+  constructor(
+    private readonly projectRoot: string,
+    private readonly logger: Logger,
+  ) {
     this.configPath = path.join(projectRoot, ".watchmanconfig");
   }
 
@@ -285,7 +277,6 @@ export class WatchmanConfigManager {
         return "swift";
       }
 
-      // Check for definitive indicators in order of specificity
       if (fileSet.has("Package.swift")) {
         this.logger.debug("Detected Swift project (Package.swift found)");
         return "swift";
@@ -315,22 +306,6 @@ export class WatchmanConfigManager {
         return "cmake";
       }
 
-      // Check for multiple project types
-      const indicators = [
-        hasXcodeProject || fileSet.has("Package.swift") ? "swift" : null,
-        fileSet.has("package.json") ? "node" : null,
-        fileSet.has("Cargo.toml") ? "rust" : null,
-        fileSet.has("pyproject.toml") || fileSet.has("requirements.txt") ? "python" : null,
-        fileSet.has("CMakeLists.txt") ? "cmake" : null,
-      ].filter(Boolean);
-
-      if (indicators.length > 1) {
-        this.logger.info(
-          `Multiple project types detected: ${indicators.join(", ")}. Using 'mixed' type.`,
-        );
-        return "mixed";
-      }
-
       this.logger.warn("Could not detect project type. Defaulting to mixed.");
       return "mixed";
     } catch (error) {
@@ -349,13 +324,13 @@ export class WatchmanConfigManager {
     profile: PerformanceProfile = "balanced",
     customExclusions: string[] = [],
   ): string[] {
-    const universal = [...UNIVERSAL_EXCLUSIONS];
-    const projectSpecific = [...EXTENDED_PROJECT_EXCLUSIONS[projectType]];
     const profileConfig = PERFORMANCE_PROFILES[profile];
+    let exclusions = [
+      ...UNIVERSAL_EXCLUSIONS,
+      ...EXTENDED_PROJECT_EXCLUSIONS[projectType],
+      ...customExclusions,
+    ];
 
-    let exclusions = [...universal, ...projectSpecific, ...customExclusions];
-
-    // Performance optimization: filter exclusions based on profile strategy
     if (profileConfig.excludeOnlyEssential) {
       // Conservative profile: keep only essential exclusions to maximize coverage
       exclusions = exclusions.filter(
@@ -376,7 +351,7 @@ export class WatchmanConfigManager {
       exclusions = exclusions.slice(0, profileConfig.maxExclusions);
     }
 
-    // Remove duplicates and sort for consistency
+    // Limits apply before deduplication to preserve the chosen exclusions.
     exclusions = [...new Set(exclusions)].sort();
 
     this.logger.info(
@@ -386,13 +361,7 @@ export class WatchmanConfigManager {
     return exclusions;
   }
 
-  /**
-   * Validate watch patterns with strict checking
-   */
-  /**
-   * Normalize a watch pattern to be more lenient and user-friendly
-   */
-  normalizeWatchPattern(pattern: string): string {
+  private checkPattern(pattern: string): void {
     if (!pattern || typeof pattern !== "string") {
       throw new ConfigurationError(
         "Watch pattern must be a non-empty string",
@@ -400,61 +369,30 @@ export class WatchmanConfigManager {
         "INVALID_PATTERN",
       );
     }
+  }
 
+  normalizeWatchPattern(pattern: string): string {
+    this.checkPattern(pattern);
     let normalized = pattern;
-
-    // Auto-fix common patterns
-    // Convert *.ext to **/*.ext for recursive matching (but not **/*.ext)
-    if (/^\*\.[a-zA-Z0-9]+$/.test(pattern)) {
-      normalized = `**/${pattern}`;
-      this.logger.debug(
-        `Normalized pattern "${pattern}" to "${normalized}" for recursive matching`,
-      );
-    }
-    // Convert ./*.ext to **/*.ext for better matching
-    else if (/^\.\/\*\.[a-zA-Z0-9]+$/.test(pattern)) {
-      normalized = `**/*${pattern.substring(3)}`;
-      this.logger.debug(
-        `Normalized pattern "${pattern}" to "${normalized}" for recursive matching`,
-      );
-    }
-    // Convert ./dir/*.ext to ./dir/**/*.ext
-    else if (/^\.\/[^/]+\/\*\.[a-zA-Z0-9]+$/.test(pattern) && !pattern.includes("**")) {
-      const parts = pattern.split("/");
-      normalized = `${parts[0]}/${parts[1]}/**/${parts[2]}`;
-      this.logger.debug(
-        `Normalized pattern "${pattern}" to "${normalized}" for recursive matching`,
-      );
-    }
-    // Convert somedir/*.ext to somedir/**/*.ext (but not patterns already containing **)
-    else if (/^[^/]+\/\*\.[a-zA-Z0-9]+$/.test(pattern) && !pattern.includes("**")) {
-      const parts = pattern.split("/");
-      normalized = `${parts[0]}/**/${parts[1]}`;
-      this.logger.debug(
-        `Normalized pattern "${pattern}" to "${normalized}" for recursive matching`,
-      );
-    }
-    // Remove trailing slash
-    else if (pattern.endsWith("/")) {
-      normalized = `${pattern.slice(0, -1)}/**`;
-      this.logger.debug(
-        `Normalized pattern "${pattern}" to "${normalized}" (removed trailing slash)`,
-      );
+    if (/^(?:\.\/)?\*\.[a-zA-Z0-9]+$/.test(pattern)) {
+      normalized = `**/${pattern.replace(/^\.\//, "")}`;
+    } else if (/^(?:\.\/)?[^/]+\/\*\.[a-zA-Z0-9]+$/.test(pattern) && !pattern.includes("**")) {
+      normalized = pattern.replace(/\/([^/]+)$/, "/**/$1");
+    } else if (pattern.endsWith("/")) {
+      normalized = `${pattern}**`;
     }
 
+    if (normalized !== pattern) {
+      const reason = pattern.endsWith("/")
+        ? " (removed trailing slash)"
+        : " for recursive matching";
+      this.logger.debug(`Normalized pattern "${pattern}" to "${normalized}"${reason}`);
+    }
     return normalized;
   }
 
   validateWatchPattern(pattern: string): void {
-    if (!pattern || typeof pattern !== "string") {
-      throw new ConfigurationError(
-        "Watch pattern must be a non-empty string",
-        'Use glob patterns like "**/*.swift" or "src/**/*.ts"',
-        "INVALID_PATTERN",
-      );
-    }
-
-    // After normalization, only check for truly problematic patterns
+    this.checkPattern(pattern);
     const problematicPatterns = [".git/**", "node_modules/**", ".build/**"];
     if (problematicPatterns.some((p) => pattern.includes(p))) {
       this.logger.warn(
@@ -479,28 +417,18 @@ export class WatchmanConfigManager {
     };
     const performanceProfile = config.performance?.profile || "balanced";
 
-    // Get optimized exclusions
     const exclusions = this.getOptimizedExclusions(
       projectType,
       performanceProfile,
       watchmanConfig.excludeDirs,
     );
 
-    // Process exclusion rules if provided
-    const ruleExclusions: string[] = [];
-    if (watchmanConfig.rules) {
-      for (const rule of watchmanConfig.rules) {
-        if (rule.enabled !== false && rule.action === "ignore") {
-          ruleExclusions.push(rule.pattern);
-        }
-      }
+    for (const rule of watchmanConfig.rules ?? []) {
+      if (rule.enabled !== false && rule.action === "ignore") exclusions.push(rule.pattern);
     }
 
-    const allExclusions = [...exclusions, ...ruleExclusions];
-
-    // Advanced Watchman configuration
-    const watchmanFileConfig = {
-      ignore_dirs: allExclusions,
+    return {
+      ignore_dirs: exclusions,
       ignore_vcs: [".git", ".svn", ".hg", ".bzr"],
 
       // Performance tuning
@@ -514,7 +442,6 @@ export class WatchmanConfigManager {
       // Settling behavior
       settle: watchmanConfig.settlingDelay,
 
-      // Project-specific optimizations
       ...(projectType === "swift" && {
         // Swift-specific optimizations
         defer: ["*.xcodeproj/**", "*.xcworkspace/**"],
@@ -525,22 +452,18 @@ export class WatchmanConfigManager {
         defer: ["package-lock.json", "yarn.lock"],
       }),
     };
-
-    return watchmanFileConfig;
   }
 
   /**
    * Strict configuration validation - fail fast
    */
   validateConfiguration(config: PoltergeistConfig): void {
-    // Validate watch patterns
     for (const target of config.targets) {
       for (const pattern of target.watchPaths) {
         this.validateWatchPattern(pattern);
       }
     }
 
-    // Validate exclusion rules
     if (config.watchman?.rules) {
       for (const rule of config.watchman.rules) {
         this.validateWatchPattern(rule.pattern);
@@ -560,7 +483,6 @@ export class WatchmanConfigManager {
     try {
       const configWithMetadata = {
         ...watchmanConfig,
-        // Add metadata for debugging
         _metadata: {
           generated_by: "poltergeist",
           project_type: config.projectType,
@@ -593,16 +515,12 @@ export class WatchmanConfigManager {
    * Ensure configuration is up to date
    */
   async ensureConfigUpToDate(config: PoltergeistConfig): Promise<void> {
-    // Strict validation first
     this.validateConfiguration(config);
 
-    // Generate new config
     const watchmanConfig = await this.generateWatchmanConfig(config);
 
-    // Always write fresh configuration
     await this.writeConfig(watchmanConfig, config);
 
-    // Log optimization summary
     this.logOptimizationSummary(config, watchmanConfig);
   }
 
@@ -616,8 +534,6 @@ export class WatchmanConfigManager {
       config.watchman?.excludeDirs || [],
     );
 
-    // Limit subscription exclusions to prevent overly complex expressions
-    // Use only the most critical exclusions for subscriptions
     const subscriptionLimit = 20;
     const criticalExclusions = exclusions.slice(0, subscriptionLimit);
 
@@ -627,34 +543,15 @@ export class WatchmanConfigManager {
       );
     }
 
-    // Convert exclusions to proper Watchman expressions
-    return criticalExclusions.map((exclusion) => {
-      // Handle different exclusion patterns properly
-      let pattern = exclusion;
-
-      // If exclusion already has wildcards, use as-is
-      // Otherwise, treat as directory and add /**
-      if (!pattern.includes("*") && !pattern.includes("/")) {
-        pattern = `**/${pattern}/**`;
-      } else if (pattern.startsWith("**/*.")) {
-        // For patterns like **/*.log, use as-is
-        pattern = exclusion;
-      } else if (DIRECTORY_EXTENSION_GLOBS.has(pattern)) {
-        // Some directory globs look like file extensions; their contents must
-        // stay excluded.
-        pattern = `**/${exclusion}/**`;
-      } else if (FILE_EXTENSION_GLOBS.has(pattern)) {
-        // For file-extension globs like *.log, match the file at any depth.
-        // Without this they fall through and become **/*.log/**, a directory
-        // glob that only matches inside a directory literally named "*.log",
-        // so the file is never actually excluded.
-        pattern = `**/${exclusion}`;
+    return criticalExclusions.map((pattern) => {
+      // Directory extensions such as *.app must exclude the entire tree. File
+      // extensions such as *.log must match the file itself at any depth.
+      if (FILE_EXTENSION_GLOBS.has(pattern)) {
+        pattern = `**/${pattern}`;
       } else if (!pattern.includes("**")) {
-        // Add ** prefix if missing
-        pattern = `**/${exclusion}/**`;
+        pattern = `**/${pattern}/**`;
       }
-
-      return ["not", ["match", pattern, "wholename"]] as [string, string[]];
+      return ["not", ["match", pattern, "wholename"]];
     });
   }
 

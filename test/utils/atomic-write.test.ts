@@ -1,30 +1,23 @@
 import { promises as fsPromises } from "node:fs";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "fs";
-import { mkdtemp, readdir, readFile, rm } from "fs/promises";
+import { readdir, readFile } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import writeFileAtomic, { writeFileAtomicSync } from "../../src/utils/atomic-write.js";
 
 describe("atomic write utilities", () => {
   let tempDir: string;
-  const syncDirs: string[] = [];
+  beforeEach(() => {
+    tempDir = mkdtempSync(path.join(tmpdir(), "atomic-"));
+  });
 
-  afterEach(async () => {
-    if (tempDir) {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-    while (syncDirs.length > 0) {
-      const dir = syncDirs.pop();
-      if (dir) {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
+  afterEach(() => {
+    rmSync(tempDir, { recursive: true, force: true });
     vi.restoreAllMocks();
   });
 
   it("writes data atomically and reports temp file", async () => {
-    tempDir = await mkdtemp(path.join(tmpdir(), "atomic-test-"));
     const filePath = path.join(tempDir, "output.txt");
     const tmpFiles: string[] = [];
 
@@ -42,7 +35,6 @@ describe("atomic write utilities", () => {
   });
 
   it("retries rename when encountering transient Windows errors", async () => {
-    tempDir = await mkdtemp(path.join(tmpdir(), "atomic-retry-"));
     const filePath = path.join(tempDir, "retry.txt");
     const busyError = Object.assign(new Error("busy"), { code: "EBUSY" });
     const originalRename = fsPromises.rename.bind(fsPromises);
@@ -61,9 +53,7 @@ describe("atomic write utilities", () => {
   });
 
   it("writes synchronously with buffer data", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "atomic-sync-"));
-    syncDirs.push(dir);
-    const filePath = path.join(dir, "sync.bin");
+    const filePath = path.join(tempDir, "sync.bin");
 
     writeFileAtomicSync(filePath, Buffer.from([1, 2, 3]), { mode: 0o600 });
 
@@ -74,36 +64,24 @@ describe("atomic write utilities", () => {
   });
 
   it("propagates unrecoverable rename errors and cleans up temp files", async () => {
-    tempDir = await mkdtemp(path.join(tmpdir(), "atomic-perm-"));
     const filePath = path.join(tempDir, "no-permission.txt");
-    let tmpPath: string | undefined;
-    const originalRename = fsPromises.rename.bind(fsPromises);
+    const error = Object.assign(new Error("permission"), { code: "EACCES" });
+    const renameSpy = vi.spyOn(fsPromises, "rename").mockRejectedValueOnce(error);
 
-    const renameSpy = vi
-      .spyOn(fsPromises, "rename")
-      .mockImplementationOnce(async () => {
-        const error = Object.assign(new Error("permission"), { code: "EACCES" });
-        throw error;
-      })
-      .mockImplementation(originalRename);
-
-    await expect(
-      writeFileAtomic(filePath, "data", {
-        tmpfileCreated: (tmpfile) => {
-          tmpPath = tmpfile;
-        },
-      }),
-    ).rejects.toThrow("permission");
-
+    await expect(writeFileAtomic(filePath, "data")).rejects.toThrow("permission");
     expect(renameSpy).toHaveBeenCalledTimes(1);
-    expect(tmpPath).toBeDefined();
-    if (tmpPath) {
-      await expect(readFile(tmpPath, "utf8")).rejects.toThrow();
-    }
+    expect(await readdir(tempDir)).toEqual([]);
+  });
+
+  it("gives up after ten attempts and removes the temporary file", async () => {
+    const error = Object.assign(new Error("locked"), { code: "EPERM" });
+    const rename = vi.spyOn(fsPromises, "rename").mockRejectedValue(error);
+    await expect(writeFileAtomic(path.join(tempDir, "locked"), "data")).rejects.toBe(error);
+    expect(rename).toHaveBeenCalledTimes(10);
+    expect(await readdir(tempDir)).toEqual([]);
   });
 
   it("cleans up temp file when write fails", async () => {
-    tempDir = await mkdtemp(path.join(tmpdir(), "atomic-fail-"));
     const filePath = path.join(tempDir, "fail.txt");
     const writeSpy = vi.spyOn(fsPromises, "writeFile").mockRejectedValue(new Error("disk full"));
     const tmpFiles: string[] = [];

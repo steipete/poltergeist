@@ -1,13 +1,4 @@
-//
-//  watchman-wrapper.ts
-//  Poltergeist
-//
-
-/**
- * ESM wrapper for fb-watchman CommonJS module.
- * Uses dynamic import to load the CommonJS module lazily,
- * allowing Bun bytecode compilation to proceed.
- */
+import type { EventEmitter } from "node:events";
 
 export interface WatchmanCapabilities {
   optional: string[];
@@ -28,29 +19,27 @@ export interface WatchmanSubscribeOptions extends WatchmanExpression {
 
 export type WatchmanCallback = (error: Error | null, resp?: any) => void;
 
-class WatchmanClientWrapper {
-  private clientModule: any = null;
-  private client: any = null;
-  private loadPromise?: Promise<any>;
+// The native client accepts arbitrary commands in addition to its documented overloads.
+interface NativeClient extends EventEmitter {
+  command(args: unknown[], callback: WatchmanCallback): void;
+  capabilityCheck(capabilities: WatchmanCapabilities, callback: WatchmanCallback): void;
+  end(): void;
+}
 
-  /**
-   * Lazily loads the fb-watchman module and creates a client.
-   * Falls back gracefully if the module is not available.
-   */
-  private async loadWatchman(): Promise<any> {
-    this.loadPromise ??= this.initializeWatchman();
-    return this.loadPromise;
+export class WatchmanClientWrapper {
+  private client?: NativeClient;
+  private loadPromise?: Promise<NativeClient>;
+
+  // Listeners and commands must share the same client during Bun's lazy CommonJS import.
+  private loadWatchman(): Promise<NativeClient> {
+    return (this.loadPromise ??= this.initializeWatchman());
   }
 
-  private async initializeWatchman(): Promise<any> {
+  private async initializeWatchman(): Promise<NativeClient> {
     try {
-      // Dynamic import of CommonJS module
-      // This allows Bun to compile without the dependency
       const watchman = await import("fb-watchman");
-      this.clientModule = watchman.default || watchman;
-
-      // Create the watchman client
-      this.client = new this.clientModule.Client();
+      const { Client } = watchman.default || watchman;
+      this.client = new Client();
       return this.client;
     } catch (error) {
       console.error("fb-watchman not available:", error);
@@ -58,9 +47,6 @@ class WatchmanClientWrapper {
     }
   }
 
-  /**
-   * Capability check - mirrors fb-watchman API
-   */
   async capabilityCheck(
     capabilities: WatchmanCapabilities,
     callback: WatchmanCallback,
@@ -73,10 +59,7 @@ class WatchmanClientWrapper {
     }
   }
 
-  /**
-   * Execute a watchman command
-   */
-  async command(cmd: any[], callback: WatchmanCallback): Promise<void> {
+  async command(cmd: unknown[], callback: WatchmanCallback): Promise<void> {
     try {
       const client = await this.loadWatchman();
       client.command(cmd, callback);
@@ -85,92 +68,56 @@ class WatchmanClientWrapper {
     }
   }
 
-  /**
-   * Subscribe to file changes
-   */
   async subscribe(
     root: string,
     name: string,
     options: WatchmanSubscribeOptions,
     callback: WatchmanCallback,
   ): Promise<void> {
-    try {
-      const client = await this.loadWatchman();
-
-      // Build the subscription command
-      const sub: any = {
-        expression: options.expression,
-        fields: options.fields,
-      };
-
-      // Add optional fields if present
-      if (options.since) sub.since = options.since;
-      if (options.relative_root) sub.relative_root = options.relative_root;
-      if (options.defer) sub.defer = options.defer;
-      if (options.drop) sub.drop = options.drop;
-
-      client.command(["subscribe", root, name, sub], callback);
-    } catch (error) {
-      callback(error as Error);
-    }
+    const { expression, fields, since, relative_root, defer, drop } = options;
+    return this.command(
+      [
+        "subscribe",
+        root,
+        name,
+        {
+          expression,
+          fields,
+          ...(since && { since }),
+          ...(relative_root && { relative_root }),
+          ...(defer && { defer }),
+          ...(drop && { drop }),
+        },
+      ],
+      callback,
+    );
   }
 
-  /**
-   * Unsubscribe from file changes
-   */
   async unsubscribe(root: string, name: string, callback: WatchmanCallback): Promise<void> {
-    try {
-      const client = await this.loadWatchman();
-      client.command(["unsubscribe", root, name], callback);
-    } catch (error) {
-      callback(error as Error);
-    }
+    return this.command(["unsubscribe", root, name], callback);
   }
 
-  /**
-   * End the client connection
-   */
   async end(): Promise<void> {
     if (this.client) {
       this.client.end();
-      this.client = null;
+      this.client = undefined;
     }
   }
 
-  /**
-   * Add event listener to the client
-   * Note: This needs to work synchronously for compatibility
-   */
   on(event: string, handler: (...args: any[]) => void): void {
-    // Store handlers to apply when client is loaded
-    if (!this.client) {
-      // Load client asynchronously but don't await
-      this.loadWatchman()
-        .then((client) => {
-          if (client) {
-            client.on(event, handler);
-          }
-        })
-        .catch((error) => {
-          console.error("Failed to add event listener:", error);
-        });
-    } else {
-      this.client.on(event, handler);
-    }
-  }
-
-  /**
-   * Remove event listener from the client
-   */
-  removeListener(event: string, handler: (...args: any[]) => void): void {
     if (this.client) {
-      this.client.removeListener(event, handler);
+      this.client.on(event, handler);
+      return;
     }
+    this.loadWatchman()
+      .then((client) => client.on(event, handler))
+      .catch((error) => console.error("Failed to add event listener:", error));
   }
 
-  /**
-   * Check if watchman is available
-   */
+  removeListener(event: string, handler: (...args: any[]) => void): void {
+    this.client?.removeListener(event, handler);
+  }
+
   async isAvailable(): Promise<boolean> {
     try {
       await this.loadWatchman();
@@ -181,16 +128,8 @@ class WatchmanClientWrapper {
   }
 }
 
-/**
- * Factory function to create a new WatchmanClient instance.
- * Mirrors the fb-watchman API.
- */
 export function createWatchmanClient(): WatchmanClientWrapper {
   return new WatchmanClientWrapper();
 }
 
-// Also export the class for direct instantiation if needed
-export { WatchmanClientWrapper };
-
-// Default export for convenience
 export default { createWatchmanClient, WatchmanClientWrapper };
