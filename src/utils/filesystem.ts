@@ -1,21 +1,9 @@
-/**
- * Unified file system utilities for Poltergeist
- * Consolidates path operations, state file handling, and common file operations
- */
-
 import { createHash } from "crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, posix, win32 } from "path";
 import { DEFAULT_LOG_CHANNEL, sanitizeLogChannel } from "./log-channels.js";
 
-/**
- * Centralized file system utilities for Poltergeist operations
- *
- * Note: Uses static-only class for namespacing and API organization.
- * This provides clear boundaries for filesystem-related functionality.
- */
-// biome-ignore lint/complexity/noStaticOnlyClass: Intentional design for API organization
 export class FileSystemUtils {
   /**
    * Get the default state directory path (cross-platform)
@@ -45,10 +33,14 @@ export class FileSystemUtils {
    * Path hash prevents collisions between projects with same name
    */
   public static generateStateFileName(projectRoot: string, targetName: string): string {
-    // Use both Unix and Windows separators to handle cross-platform paths in tests
+    return `${FileSystemUtils.targetFileStem(projectRoot, targetName)}.state`;
+  }
+
+  // State and logs use eight hash digits. Pause files have a separate six-digit contract.
+  private static targetFileStem(projectRoot: string, targetName: string): string {
     const projectName = projectRoot.split(/[/\\]/).pop() || "unknown";
     const projectHash = createHash("sha256").update(projectRoot).digest("hex").substring(0, 8);
-    return `${projectName}-${projectHash}-${targetName}.state`;
+    return `${projectName}-${projectHash}-${targetName}`;
   }
 
   /**
@@ -68,16 +60,9 @@ export class FileSystemUtils {
     targetName: string,
     channel: string = DEFAULT_LOG_CHANNEL,
   ): string {
-    // Use both Unix and Windows separators to handle cross-platform paths in tests
-    const projectName = projectRoot.split(/[/\\]/).pop() || "unknown";
-    const projectHash = createHash("sha256").update(projectRoot).digest("hex").substring(0, 8);
-    const sanitizedChannel = sanitizeLogChannel(channel);
-    const nameParts = [projectName, projectHash, targetName];
-    // Only fan out log filenames when a non-default channel is requested to preserve existing paths.
-    if (sanitizedChannel !== DEFAULT_LOG_CHANNEL) {
-      nameParts.push(sanitizedChannel);
-    }
-    return `${nameParts.join("-")}.log`;
+    const stem = FileSystemUtils.targetFileStem(projectRoot, targetName);
+    const name = sanitizeLogChannel(channel);
+    return name === DEFAULT_LOG_CHANNEL ? `${stem}.log` : `${stem}-${name}.log`;
   }
 
   /**
@@ -129,11 +114,7 @@ export class FileSystemUtils {
    */
   public static readJsonFile<T>(filePath: string): T | null {
     try {
-      if (!existsSync(filePath)) {
-        return null;
-      }
-      const content = readFileSync(filePath, "utf-8");
-      return JSON.parse(content) as T;
+      return FileSystemUtils.readJsonFileStrict<T>(filePath);
     } catch {
       return null;
     }
@@ -147,11 +128,11 @@ export class FileSystemUtils {
       return null;
     }
     const content = readFileSync(filePath, "utf-8");
-    return JSON.parse(content) as T; // Will throw on invalid JSON
+    return JSON.parse(content) as T;
   }
 
   /**
-   * Safely write a JSON file with atomic operation
+   * Write JSON and report whether the write succeeded.
    */
   public static writeJsonFile<T>(filePath: string, data: T): boolean {
     try {

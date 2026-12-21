@@ -1,5 +1,3 @@
-// Unified state management for Poltergeist
-
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "fs";
 import { join } from "path";
 import type { IStateManager } from "./interfaces.js";
@@ -82,40 +80,33 @@ export function isPoltergeistState(value: unknown): value is PoltergeistState {
 }
 
 export class StateManager implements IStateManager {
-  private logger: Logger;
-  private projectRoot: string;
-  private processManager: ProcessManager;
-  private states: Map<string, PoltergeistState> = new Map();
-  private stateDir: string;
+  private readonly processManager: ProcessManager;
+  private readonly states = new Map<string, PoltergeistState>();
+  private readonly stateDir: string;
 
-  constructor(projectRoot: string, logger: Logger) {
-    this.logger = logger;
-    this.projectRoot = projectRoot;
+  constructor(
+    private readonly projectRoot: string,
+    private readonly logger: Logger,
+  ) {
     this.stateDir = FileSystemUtils.getStateDirectory();
 
-    // Initialize ProcessManager with heartbeat callback
-    this.processManager = new ProcessManager(
-      () => this.updateHeartbeat(),
-      {}, // Use default options
-      logger,
-    );
+    this.processManager = new ProcessManager(() => this.updateHeartbeat(), {}, logger);
 
-    // Ensure state directory exists
     if (!existsSync(this.stateDir)) {
       mkdirSync(this.stateDir, { recursive: true });
     }
   }
 
-  /**
-   * Get full path to state file
-   */
   private getStateFilePath(targetName: string): string {
     return FileSystemUtils.getStateFilePath(this.projectRoot, targetName);
   }
 
-  /**
-   * Initialize state for a target
-   */
+  private stateForUpdate(targetName: string): PoltergeistState | undefined {
+    const state = this.states.get(targetName);
+    if (!state) this.logger.error(`No state found for target: ${targetName}`);
+    return state;
+  }
+
   public async initializeState(target: Target): Promise<PoltergeistState> {
     const configPath = join(this.projectRoot, ".poltergeist.json");
 
@@ -130,7 +121,6 @@ export class StateManager implements IStateManager {
       process: ProcessManager.createProcessInfo(),
     };
 
-    // Add app info if available
     if (target.type === "app-bundle" && "bundleId" in target) {
       state.appInfo = {
         bundleId: target.bundleId,
@@ -141,9 +131,8 @@ export class StateManager implements IStateManager {
       };
     }
 
-    // Add icon path if configured
     if (target.icon) {
-      state.appInfo = state.appInfo || {};
+      state.appInfo ??= {};
       state.appInfo.iconPath = target.icon;
     }
 
@@ -153,42 +142,19 @@ export class StateManager implements IStateManager {
     return state;
   }
 
-  /**
-   * Update build status in state
-   */
   public async updateBuildStatus(targetName: string, buildStatus: BuildStatus): Promise<void> {
-    const state = this.states.get(targetName);
-    if (!state) {
-      this.logger.error(`No state found for target: ${targetName}`);
-      return;
-    }
+    const state = this.stateForUpdate(targetName);
+    if (!state) return;
 
     state.lastBuild = buildStatus;
 
-    // Update build statistics for successful builds
-    if (buildStatus.status === "success" && (buildStatus.duration || buildStatus.buildTime)) {
-      const duration = buildStatus.duration || buildStatus.buildTime || 0;
-
-      if (!state.buildStats) {
-        state.buildStats = {
-          successfulBuilds: [],
-          averageDuration: 0,
-        };
-      }
-
-      // Add this build to the history
-      state.buildStats.successfulBuilds.push({
-        duration,
-        timestamp: buildStatus.timestamp,
-      });
-
-      // Keep only the last 10 builds
-      if (state.buildStats.successfulBuilds.length > 10) {
-        state.buildStats.successfulBuilds = state.buildStats.successfulBuilds.slice(-10);
-      }
-
-      // Calculate statistics
-      const durations = state.buildStats.successfulBuilds.map((b) => b.duration);
+    const duration = buildStatus.duration || buildStatus.buildTime;
+    if (buildStatus.status === "success" && duration) {
+      state.buildStats ??= { successfulBuilds: [], averageDuration: 0 };
+      const history = state.buildStats.successfulBuilds;
+      history.push({ duration, timestamp: buildStatus.timestamp });
+      if (history.length > 10) state.buildStats.successfulBuilds = history.slice(-10);
+      const durations = state.buildStats.successfulBuilds.map((build) => build.duration);
       state.buildStats.averageDuration = Math.round(
         durations.reduce((a, b) => a + b, 0) / durations.length,
       );
@@ -199,40 +165,21 @@ export class StateManager implements IStateManager {
     await this.writeState(targetName);
   }
 
-  /**
-   * Update app info (e.g., after successful build)
-   */
   public async updateAppInfo(targetName: string, appInfo: Partial<AppInfo>): Promise<void> {
-    const state = this.states.get(targetName);
-    if (!state) {
-      this.logger.error(`No state found for target: ${targetName}`);
-      return;
-    }
+    const state = this.stateForUpdate(targetName);
+    if (!state) return;
 
     state.appInfo = { ...state.appInfo, ...appInfo };
     await this.writeState(targetName);
   }
 
-  /**
-   * Update build error context for better diagnostics
-   */
   public async updateBuildError(
     targetName: string,
-    errorContext: {
-      exitCode: number;
-      errorOutput: string[];
-      lastOutput: string[];
-      command: string;
-      timestamp: string;
-    },
+    errorContext: NonNullable<PoltergeistState["lastBuildError"]>,
   ): Promise<void> {
-    const state = this.states.get(targetName);
-    if (!state) {
-      this.logger.error(`No state found for target: ${targetName}`);
-      return;
-    }
+    const state = this.stateForUpdate(targetName);
+    if (!state) return;
 
-    // Store error context in state
     state.lastBuildError = errorContext;
     await this.writeState(targetName);
   }
@@ -242,15 +189,10 @@ export class StateManager implements IStateManager {
     hookName: string,
     updates: Partial<PostBuildResult>,
   ): Promise<void> {
-    const state = this.states.get(targetName);
-    if (!state) {
-      this.logger.error(`No state found for target: ${targetName}`);
-      return;
-    }
+    const state = this.stateForUpdate(targetName);
+    if (!state) return;
 
-    if (!state.postBuildResults) {
-      state.postBuildResults = {};
-    }
+    state.postBuildResults ??= {};
 
     const existing = state.postBuildResults[hookName] || {
       name: hookName,
@@ -304,10 +246,8 @@ export class StateManager implements IStateManager {
     const stateFile = this.getStateFilePath(targetName);
 
     try {
-      // Ensure state directory exists
       await this.ensureStateDirectory();
 
-      // Update heartbeat and process info (if requested)
       if (updateProcessInfo) {
         state.process = ProcessManager.updateProcessInfo(state.process);
       }
@@ -357,20 +297,16 @@ export class StateManager implements IStateManager {
           throw new Error(`State directory does not exist after creation: ${this.stateDir}`);
         }
 
-        return; // Success!
+        return;
       } catch (error) {
         if (attempt === maxRetries) {
           throw error;
         }
-        // Small delay before retry
         await new Promise((resolve) => setTimeout(resolve, 5 * attempt));
       }
     }
   }
 
-  /**
-   * Read state from file
-   */
   public async readState(targetName: string): Promise<PoltergeistState | null> {
     const stateFile = this.getStateFilePath(targetName);
 
@@ -382,9 +318,7 @@ export class StateManager implements IStateManager {
       const data = readFileSync(stateFile, "utf-8");
       const state = JSON.parse(data) as PoltergeistState;
 
-      // Check if process is still active
       if (state.process.pid !== process.pid) {
-        // Check if process exists
         state.process.isActive = ProcessManager.isProcessAlive(state.process.pid);
       }
 
@@ -395,58 +329,36 @@ export class StateManager implements IStateManager {
     }
   }
 
-  /**
-   * Checks if target is locked by another active Poltergeist process.
-   * Uses multi-layer validation:
-   * 1. Process ownership (same PID = not locked)
-   * 2. Process active flag
-   * 3. Heartbeat freshness (5 minute timeout for stale detection)
-   *
-   * This prevents duplicate builds across multiple Poltergeist instances.
-   */
+  // An explicit lock takes precedence over process state and heartbeat freshness.
   public async isLocked(targetName: string): Promise<boolean> {
-    // First check for a lock file - this takes priority over state
-    const stateFile = FileSystemUtils.getStateFilePath(this.projectRoot, targetName);
-    const lockFile = stateFile.replace(".state", ".lock");
-
-    // Check if lock file exists
+    const lockFile = this.getStateFilePath(targetName).replace(".state", ".lock");
     if (existsSync(lockFile)) {
       try {
         const lockData = JSON.parse(readFileSync(lockFile, "utf-8"));
-        // Lock file exists - check if it's from our process
         if (lockData.pid === process.pid) {
           return false; // Our own lock
         }
         // Check if lock is stale (older than 5 minutes)
         if (lockData.timestamp && Date.now() - lockData.timestamp > 300000) {
-          // Stale lock - remove it
           unlinkSync(lockFile);
           return false;
         }
-        // Valid lock from another process
         return true;
       } catch (_error) {
         // Invalid lock file - remove it
         try {
           unlinkSync(lockFile);
-        } catch {}
+        } catch (error) {
+          // Another watcher may already have removed the invalid lock.
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+            this.logger.debug(`Failed to remove invalid lock ${lockFile}: ${error}`);
+        }
         return false;
       }
     }
 
-    // Fall back to state-based check
     const state = await this.readState(targetName);
-    if (!state) return false;
-
-    // Not locked if it's our own process
-    if (state.process.pid === process.pid) {
-      return false;
-    }
-
-    // Not locked if process marked as inactive
-    if (!state.process.isActive) {
-      return false;
-    }
+    if (!state || state.process.pid === process.pid || !state.process.isActive) return false;
 
     // Check heartbeat age - process may have crashed without cleanup
     if (this.processManager.isProcessStale(state.process)) {
@@ -457,32 +369,20 @@ export class StateManager implements IStateManager {
     return true;
   }
 
-  /**
-   * Start heartbeat updates
-   */
   public startHeartbeat(): void {
     this.processManager.startHeartbeat();
   }
 
-  /**
-   * Stop heartbeat updates
-   */
   public stopHeartbeat(): void {
     this.processManager.stopHeartbeat();
   }
 
-  /**
-   * Update heartbeat for all active states (called by ProcessManager)
-   */
   protected async updateHeartbeat(): Promise<void> {
     for (const targetName of this.states.keys()) {
       await this.writeState(targetName);
     }
   }
 
-  /**
-   * Update state with partial updates
-   */
   public async updateState(targetName: string, updates: Partial<PoltergeistState>): Promise<void> {
     const currentState = await this.readState(targetName);
     if (!currentState) {
@@ -494,9 +394,6 @@ export class StateManager implements IStateManager {
     await this.writeState(targetName);
   }
 
-  /**
-   * Discover all states in the state directory
-   */
   public async discoverStates(): Promise<Record<string, Partial<PoltergeistState>>> {
     const states: Record<string, Partial<PoltergeistState>> = {};
 
@@ -528,9 +425,6 @@ export class StateManager implements IStateManager {
     return states;
   }
 
-  /**
-   * Clean up state files on exit
-   */
   public async cleanup(): Promise<void> {
     this.stopHeartbeat();
 
@@ -540,9 +434,6 @@ export class StateManager implements IStateManager {
     }
   }
 
-  /**
-   * Remove state file
-   */
   public async removeState(targetName: string): Promise<void> {
     const stateFile = this.getStateFilePath(targetName);
 
@@ -556,9 +447,6 @@ export class StateManager implements IStateManager {
     }
   }
 
-  /**
-   * List all state files in the state directory
-   */
   public static async listAllStates(): Promise<string[]> {
     const fs = await import("fs/promises");
     const stateDir = FileSystemUtils.getStateDirectory();

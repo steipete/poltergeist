@@ -44,3 +44,30 @@ it("waits for the same pending client when registering listeners and sending com
     await client.end();
   }
 });
+
+it("forwards subscription fields and omits unset optional arguments", async () => {
+  mock.release();
+  mock.command.mockClear();
+  const client = createWatchmanClient();
+  const callback = vi.fn();
+  const base = { expression: ["true"], fields: ["name"] };
+  const options = {
+    ...base,
+    relative_root: "src",
+    since: "c:1",
+    defer: ["update"],
+    drop: ["build"],
+  };
+  try {
+    await client.subscribe("/root", "full", options, callback);
+    await client.subscribe("/root", "minimal", { ...base, since: "" }, callback);
+    await client.unsubscribe("/root", "full", callback);
+    expect(mock.command.mock.calls).toEqual([
+      [["subscribe", "/root", "full", options], callback],
+      [["subscribe", "/root", "minimal", base], callback],
+      [["unsubscribe", "/root", "full"], callback],
+    ]);
+  } finally {
+    await client.end();
+  }
+});
