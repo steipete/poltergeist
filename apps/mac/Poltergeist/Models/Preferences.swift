@@ -1,59 +1,54 @@
 import Foundation
-import SwiftUI
+import Observation
 
-//
-//  Preferences.swift
-//  Poltergeist
-//
-//  Created by Poltergeist on 2025.
-//
-
-/// Modern preferences using @Observable with proper @AppStorage integration
 @MainActor
 @Observable
 final class Preferences {
-    static let shared = Preferences()
+    static let shared = Preferences(defaults: .standard)
 
-    // @Observable doesn't work directly with @AppStorage, so we use computed properties
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
     var showNotifications: Bool {
-        get { UserDefaults.standard.object(forKey: "showNotifications") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "showNotifications") }
+        get { defaults.object(forKey: "showNotifications") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "showNotifications") }
     }
 
     var notifyOnlyOnFailure: Bool {
-        get { UserDefaults.standard.object(forKey: "notifyOnlyOnFailure") as? Bool ?? false }
-        set { UserDefaults.standard.set(newValue, forKey: "notifyOnlyOnFailure") }
+        get { defaults.object(forKey: "notifyOnlyOnFailure") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "notifyOnlyOnFailure") }
     }
 
     var launchAtLogin: Bool {
-        get { UserDefaults.standard.object(forKey: "launchAtLogin") as? Bool ?? false }
-        set { UserDefaults.standard.set(newValue, forKey: "launchAtLogin") }
+        get { defaults.object(forKey: "launchAtLogin") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "launchAtLogin") }
     }
 
     var statusCheckInterval: TimeInterval {
         get {
-            let value = UserDefaults.standard.object(forKey: "statusCheckInterval") as? Double
+            let value = defaults.object(forKey: "statusCheckInterval") as? Double
             return value ?? 5.0
         }
-        set { UserDefaults.standard.set(newValue, forKey: "statusCheckInterval") }
+        set { defaults.set(newValue, forKey: "statusCheckInterval") }
     }
 
     var soundEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: "soundEnabled") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "soundEnabled") }
+        get { defaults.object(forKey: "soundEnabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "soundEnabled") }
     }
 
     var autoCleanupInactiveDays: Int {
-        get { UserDefaults.standard.object(forKey: "autoCleanupInactiveDays") as? Int ?? 7 }
-        set { UserDefaults.standard.set(newValue, forKey: "autoCleanupInactiveDays") }
+        get { defaults.object(forKey: "autoCleanupInactiveDays") as? Int ?? 7 }
+        set { defaults.set(newValue, forKey: "autoCleanupInactiveDays") }
     }
 
     var showBuildTimeInBadges: Bool {
-        get { UserDefaults.standard.object(forKey: "showBuildTimeInBadges") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "showBuildTimeInBadges") }
+        get { defaults.object(forKey: "showBuildTimeInBadges") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "showBuildTimeInBadges") }
     }
-
-    private init() {}
 
     func reset() {
         showNotifications = true
