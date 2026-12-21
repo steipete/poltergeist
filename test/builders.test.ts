@@ -1,578 +1,187 @@
-// Tests for BuilderFactory and builders
-
-import { spawn } from "child_process";
-import { EventEmitter } from "events";
-import { join } from "path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChildProcess, spawn } from "node:child_process";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppBundleBuilder, BuilderFactory, ExecutableBuilder } from "../src/builders/index.js";
-import type { Logger } from "../src/logger.js";
-import type { StateManager } from "../src/state.js";
+import { StateManager } from "../src/state.js";
 import type { AppBundleTarget, ExecutableTarget } from "../src/types.js";
+import { createMockLogger } from "./helpers.js";
+import { createTempProject } from "./helpers/temp-project.js";
 
-// Mock child process
-class MockChildProcess extends EventEmitter {
-  stdout = new EventEmitter();
-  stderr = new EventEmitter();
-  stdin = {
-    write: vi.fn(),
-    end: vi.fn(),
-  };
-  kill = vi.fn();
-  pid = 12345;
-}
-
-// Mock modules
-vi.mock("child_process", () => ({
+vi.mock("child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
   spawn: vi.fn(),
-  execSync: vi.fn().mockReturnValue("abc123\n"),
-}));
-vi.mock("../src/notifier.js");
-vi.mock("fs", () => ({
-  existsSync: vi.fn().mockReturnValue(true),
+  execSync: vi.fn(() => "abc123"),
 }));
 
-// Mock logger
-const mockLogger: Logger = {
-  debug: vi.fn(),
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  success: vi.fn(),
+const cli: ExecutableTarget = {
+  name: "cli",
+  type: "executable",
+  enabled: true,
+  buildCommand: "npm run build",
+  outputPath: "cli.js",
+  watchPaths: ["src/**/*.ts"],
+};
+const app: AppBundleTarget = {
+  name: "mac-app",
+  type: "app-bundle",
+  platform: "macos",
+  enabled: true,
+  buildCommand: "xcodebuild -scheme MyApp",
+  bundleId: "com.example.app",
+  watchPaths: ["src/**/*.swift"],
+  autoRelaunch: false,
 };
 
-// Mock state manager
-const mockStateManager = {
-  updateBuildStatus: vi.fn(),
-  updateAppInfo: vi.fn(),
-  readState: vi.fn(),
-  isLocked: vi.fn(),
-  forceUnlock: vi.fn(),
-  initializeState: vi.fn(),
-  updateState: vi.fn(),
-  removeState: vi.fn(),
-  discoverStates: vi.fn(),
-  startHeartbeat: vi.fn(),
-  stopHeartbeat: vi.fn(),
-  cleanup: vi.fn(),
-  // Additional StateManager-specific methods
-  logger: mockLogger,
-  projectRoot: "/test/project",
-  heartbeatInterval: undefined,
-  states: new Map(),
-  stateDir: "/tmp/poltergeist",
-} as StateManager;
+function finishBuild(result: number | Error, diagnostic?: string) {
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    const child = Object.assign(new ChildProcess(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+    queueMicrotask(() => {
+      if (diagnostic) child.stderr.write(diagnostic);
+      if (result instanceof Error) child.emit("error", result);
+      else child.emit("close", result);
+    });
+    return child;
+  });
+}
 
-describe("BuilderFactory", () => {
+describe("builders", () => {
+  let root: string;
+  let state: StateManager;
+  let logger: ReturnType<typeof createMockLogger>;
   beforeEach(() => {
-    vi.clearAllMocks();
+    root = createTempProject("builder-");
+    vi.stubEnv("POLTERGEIST_STATE_DIR", join(root, "state"));
+    logger = createMockLogger();
+    state = new StateManager(root, logger);
+    writeFileSync(join(root, cli.outputPath), "artifact");
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(spawn).mockReset();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
   });
 
-  describe("createBuilder", () => {
-    it("should create ExecutableBuilder for executable target", () => {
-      const target: ExecutableTarget = {
-        name: "cli",
-        type: "executable",
-        enabled: true,
-        buildCommand: "npm run build",
-        outputPath: "./dist/cli",
-        watchPaths: ["src/**/*.ts"],
-      };
-
-      const builder = BuilderFactory.createBuilder(
-        target,
-        "/test/project",
-        mockLogger,
-        mockStateManager,
-      );
-
-      expect(builder).toBeInstanceOf(ExecutableBuilder);
-    });
-
-    it("should create AppBundleBuilder for app-bundle target", () => {
-      const target: AppBundleTarget = {
-        name: "mac-app",
-        type: "app-bundle",
-        platform: "macos",
-        enabled: true,
-        buildCommand: "xcodebuild",
-        bundleId: "com.example.app",
-        watchPaths: ["src/**/*.swift"],
-      };
-
-      const builder = BuilderFactory.createBuilder(
-        target,
-        "/test/project",
-        mockLogger,
-        mockStateManager,
-      );
-
-      expect(builder).toBeInstanceOf(AppBundleBuilder);
-    });
-
-    it("should throw error for unsupported target type", () => {
-      const target = {
-        name: "unknown",
-        type: "unsupported-type" as "executable",
-        enabled: true,
-        buildCommand: "echo test",
-        watchPaths: ["**/*"],
-        outputPath: "./dist",
-        settlingDelay: 100,
-      };
-
-      expect(() => {
-        BuilderFactory.createBuilder(target, "/test/project", mockLogger, mockStateManager);
-      }).toThrow("Unknown target type: unsupported-type");
-    });
+  it("dispatches by target type and rejects unknown configuration values", () => {
+    expect(BuilderFactory.createBuilder(cli, root, logger, state)).toBeInstanceOf(
+      ExecutableBuilder,
+    );
+    expect(BuilderFactory.createBuilder(app, root, logger, state)).toBeInstanceOf(AppBundleBuilder);
+    expect(() =>
+      BuilderFactory.createBuilder(
+        // @ts-expect-error Unvalidated JSON can contain an unknown type.
+        { ...cli, type: "unsupported-type" },
+        root,
+        logger,
+        state,
+      ),
+    ).toThrow("Unknown target type: unsupported-type");
   });
-});
 
-describe("ExecutableBuilder", () => {
-  let builder: ExecutableBuilder;
-  let target: ExecutableTarget;
+  it("rejects an empty executable build command", async () => {
+    const builder = new ExecutableBuilder({ ...cli, buildCommand: "" }, root, logger, state);
+    await expect(builder.validate()).rejects.toThrow("buildCommand is required");
+  });
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-
-    target = {
-      name: "cli",
-      type: "executable",
-      enabled: true,
-      buildCommand: "npm run build",
-      outputPath: "./dist/cli",
-      watchPaths: ["src/**/*.ts"],
-      settlingDelay: 100,
+  it("merges the target environment and records the built executable", async () => {
+    vi.stubEnv("BUILDER_INHERITED", "inherited");
+    vi.stubEnv("BUILD_VERSION", "original");
+    const environment = {
+      BUILD_VERSION: "1.2.3",
+      NODE_ENV: "production",
+      "SPECIAL-VAR": "with-dash",
+      VAR_WITH_UNDERSCORE: "underscore_value",
+      PATH_ADDITION: "/custom/path:$PATH",
+      QUOTED_VAR: '"quoted value"',
+      EMPTY_VAR: "",
     };
-
-    builder = new ExecutableBuilder(target, "/test/project", mockLogger, mockStateManager);
-  });
-
-  describe("build", () => {
-    it("should execute build command successfully", async () => {
-      const mockProcess = new MockChildProcess();
-      vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-      // Mock state manager methods
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(false);
-      vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-        target: target.name,
-        projectName: "test-project",
-        projectRoot: "/test/project",
-        process: {
-          pid: process.pid,
-          hostname: "test-host",
-          isActive: true,
-          lastHeartbeat: new Date().toISOString(),
-        },
-        lastBuild: null,
-        buildHistory: [],
-      });
-      vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-      vi.mocked(mockStateManager.updateAppInfo).mockResolvedValue(undefined);
-
-      // Start the build
-      const buildPromise = builder.build(["src/main.ts"]);
-
-      // Simulate successful build
-      setTimeout(() => {
-        mockProcess.emit("close", 0);
-      }, 10);
-
-      const result = await buildPromise;
-
-      expect(result.status).toBe("success");
-      expect(result.targetName).toBe("cli");
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        expect.stringContaining("[cli] Building with 1 changed file(s)"),
-      );
-    });
-
-    it("should handle build failure", async () => {
-      const mockProcess = new MockChildProcess();
-      vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-      // Mock state manager methods
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(false);
-      vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-        target: target.name,
-        projectName: "test-project",
-        projectRoot: "/test/project",
-        process: {
-          pid: process.pid,
-          hostname: "test-host",
-          isActive: true,
-          lastHeartbeat: new Date().toISOString(),
-        },
-        lastBuild: null,
-        buildHistory: [],
-      });
-      vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-
-      // Start the build
-      const buildPromise = builder.build(["src/main.ts"]);
-
-      // Simulate failed build
-      setTimeout(() => {
-        mockProcess.emit("close", 1);
-      }, 10);
-
-      const result = await buildPromise;
-
-      expect(result.status).toBe("failure");
-      expect(result.error).toContain("Build process exited with code 1");
-      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining("[cli] Build failed"));
-    });
-
-    it("should update state manager on successful build", async () => {
-      const mockProcess = new MockChildProcess();
-      vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-      // Mock state manager methods
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(false);
-      vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-        target: target.name,
-        projectName: "test-project",
-        projectRoot: "/test/project",
-        process: {
-          pid: process.pid,
-          hostname: "test-host",
-          isActive: true,
-          lastHeartbeat: new Date().toISOString(),
-        },
-        lastBuild: null,
-        buildHistory: [],
-      });
-      vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-      vi.mocked(mockStateManager.updateAppInfo).mockResolvedValue(undefined);
-
-      // Start the build
-      const buildPromise = builder.build([]);
-
-      // Simulate successful build
-      setTimeout(() => {
-        mockProcess.emit("close", 0);
-      }, 10);
-
-      await buildPromise;
-
-      expect(mockStateManager.updateBuildStatus).toHaveBeenCalledWith(
-        "cli",
-        expect.objectContaining({
-          status: "success",
-          targetName: "cli",
-        }),
-      );
-
-      expect(mockStateManager.updateAppInfo).toHaveBeenCalledWith(
-        "cli",
-        expect.objectContaining({
-          outputPath: join("/test/project", "./dist/cli"),
-        }),
-      );
-    });
-
-    it("should update state manager on failed build", async () => {
-      const mockProcess = new MockChildProcess();
-      vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-      // Mock state manager methods
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(false);
-      vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-        target: target.name,
-        projectName: "test-project",
-        projectRoot: "/test/project",
-        process: {
-          pid: process.pid,
-          hostname: "test-host",
-          isActive: true,
-          lastHeartbeat: new Date().toISOString(),
-        },
-        lastBuild: null,
-        buildHistory: [],
-      });
-      vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-
-      // Start the build
-      const buildPromise = builder.build([]);
-
-      // Simulate failed build
-      setTimeout(() => {
-        mockProcess.emit("close", 1);
-      }, 10);
-
-      await buildPromise;
-
-      expect(mockStateManager.updateBuildStatus).toHaveBeenLastCalledWith(
-        "cli",
-        expect.objectContaining({
-          status: "failure",
-          targetName: "cli",
-          error: expect.stringContaining("Build process exited with code 1"),
-        }),
-      );
-    });
-
-    it("should skip build if already in progress", async () => {
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(true);
-
-      const result = await builder.build([]);
-
-      expect(result.status).toBe("building");
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("[cli] Build already in progress"),
-      );
-      expect(spawn).not.toHaveBeenCalled();
-    });
-
-    it("should force unlock when force option is provided", async () => {
-      const mockProcess = new MockChildProcess();
-      vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-      vi.mocked(mockStateManager.forceUnlock).mockResolvedValue(true);
-      vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-        target: target.name,
-        projectName: "test-project",
-        projectRoot: "/test/project",
-        process: {
-          pid: process.pid,
-          hostname: "test-host",
-          isActive: true,
-          lastHeartbeat: new Date().toISOString(),
-        },
-        lastBuild: null,
-        buildHistory: [],
-      });
-      vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-
-      const buildPromise = builder.build([], { force: true });
-      setTimeout(() => mockProcess.emit("close", 0), 10);
-      await buildPromise;
-
-      expect(mockStateManager.forceUnlock).toHaveBeenCalledWith("cli");
-      expect(mockStateManager.isLocked).not.toHaveBeenCalled();
-    });
-
-    it("should invoke onLock callback when build is already running", async () => {
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(true);
-      const onLock = vi.fn();
-
-      const result = await builder.build([], { onLock });
-
-      expect(onLock).toHaveBeenCalled();
-      expect(result.status).toBe("building");
-      expect(mockStateManager.initializeState).not.toHaveBeenCalled();
+    const builder = new ExecutableBuilder({ ...cli, environment }, root, logger, state);
+    finishBuild(0);
+    const result = await builder.build(["src/main.ts"]);
+    expect(result).toMatchObject({ status: "success", targetName: "cli" });
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.stringContaining("[cli] Building with 1 changed file(s)"),
+    );
+    expect(spawn).toHaveBeenCalledWith(
+      cli.buildCommand,
+      expect.objectContaining({
+        cwd: root,
+        shell: true,
+        stdio: ["inherit", "pipe", "pipe"],
+        env: expect.objectContaining({ ...environment, BUILDER_INHERITED: "inherited" }),
+      }),
+    );
+    expect(await state.readState("cli")).toMatchObject({
+      lastBuild: { status: "success", targetName: "cli" },
+      appInfo: { outputPath: join(root, cli.outputPath) },
     });
   });
 
-  describe("validation", () => {
-    it("should validate required fields", async () => {
-      const invalidTarget = {
-        ...target,
-        buildCommand: "",
-      };
-
-      const invalidBuilder = new ExecutableBuilder(
-        invalidTarget,
-        "/test/project",
-        mockLogger,
-        mockStateManager,
-      );
-
-      await expect(invalidBuilder.validate()).rejects.toThrow("buildCommand is required");
+  it.each([
+    [1, "Build process exited with code 1"],
+    [139, "Build process exited with code 139"],
+    [new Error("spawn ENOENT"), "spawn ENOENT"],
+  ] as const)("persists the failure for %s", async (result, message) => {
+    finishBuild(result);
+    const builder = new ExecutableBuilder(cli, root, logger, state);
+    const status = await builder.build([]);
+    expect(status.status).toBe("failure");
+    expect(status.error).toContain(message);
+    expect((await state.readState("cli"))?.lastBuild).toMatchObject({
+      targetName: "cli",
+      status: "failure",
+      error: expect.stringContaining(message),
     });
-  });
-});
-
-describe("AppBundleBuilder", () => {
-  let builder: AppBundleBuilder;
-  let target: AppBundleTarget;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-
-    target = {
-      name: "mac-app",
-      type: "app-bundle",
-      platform: "macos",
-      enabled: true,
-      buildCommand: "xcodebuild -scheme MyApp",
-      bundleId: "com.example.myapp",
-      watchPaths: ["src/**/*.swift"],
-      autoRelaunch: false,
-    };
-
-    builder = new AppBundleBuilder(target, "/test/project", mockLogger, mockStateManager);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining("[cli] Build failed"));
   });
 
-  describe("build", () => {
-    it("should build macOS app successfully", async () => {
-      const mockProcess = new MockChildProcess();
-      vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-      // Mock state manager methods
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(false);
-      vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-        target: target.name,
-        projectName: "test-project",
-        projectRoot: "/test/project",
-        process: {
-          pid: process.pid,
-          hostname: "test-host",
-          isActive: true,
-          lastHeartbeat: new Date().toISOString(),
-        },
-        lastBuild: null,
-        buildHistory: [],
-      });
-      vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-      vi.mocked(mockStateManager.updateAppInfo).mockResolvedValue(undefined);
-
-      // Start the build
-      const buildPromise = builder.build([]);
-
-      // Simulate successful build
-      setTimeout(() => {
-        mockProcess.emit("close", 0);
-      }, 10);
-
-      const result = await buildPromise;
-
-      expect(result.status).toBe("success");
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        expect.stringContaining("[mac-app] Building with 0 changed file(s)"),
-      );
-    });
-
-    it("should extract Xcode error summary", async () => {
-      const mockProcess = new MockChildProcess();
-      vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-      // Mock state manager methods
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(false);
-      vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-        target: target.name,
-        projectName: "test-project",
-        projectRoot: "/test/project",
-        process: {
-          pid: process.pid,
-          hostname: "test-host",
-          isActive: true,
-          lastHeartbeat: new Date().toISOString(),
-        },
-        lastBuild: null,
-        buildHistory: [],
-      });
-      vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-
-      // Start the build
-      const buildPromise = builder.build([]);
-
-      // Simulate failed build with error
-      setTimeout(() => {
-        mockProcess.emit(
-          "error",
-          new Error(
-            "/Users/test/MyApp/ContentView.swift:42:5: error: cannot find 'unknownFunction' in scope",
-          ),
-        );
-        mockProcess.emit("close", 1);
-      }, 10);
-
-      await buildPromise;
-
-      expect(mockStateManager.updateBuildStatus).toHaveBeenLastCalledWith(
-        "mac-app",
-        expect.objectContaining({
-          status: "failure",
-          errorSummary: expect.stringContaining("error:"),
-        }),
-      );
-    });
+  it("reports an existing lock without starting a process or replacing state", async () => {
+    vi.spyOn(state, "isLocked").mockResolvedValue(true);
+    const initialize = vi.spyOn(state, "initializeState");
+    const onLock = vi.fn();
+    const builder = new ExecutableBuilder(cli, root, logger, state);
+    const result = await builder.build([], { onLock });
+    expect(result.status).toBe("building");
+    expect(onLock).toHaveBeenCalledOnce();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("[cli] Build already in progress"),
+    );
+    expect(initialize).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
   });
 
-  describe("auto-relaunch", () => {
-    it("should not relaunch if autoRelaunch is false", async () => {
-      const mockProcess = new MockChildProcess();
-      vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-      // Mock state manager methods
-      vi.mocked(mockStateManager.isLocked).mockResolvedValue(false);
-      vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-        target: target.name,
-        projectName: "test-project",
-        projectRoot: "/test/project",
-        process: {
-          pid: process.pid,
-          hostname: "test-host",
-          isActive: true,
-          lastHeartbeat: new Date().toISOString(),
-        },
-        lastBuild: null,
-        buildHistory: [],
-      });
-      vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-      vi.mocked(mockStateManager.updateAppInfo).mockResolvedValue(undefined);
-
-      // Start the build
-      const buildPromise = builder.build([]);
-
-      // Simulate successful build
-      setTimeout(() => {
-        mockProcess.emit("close", 0);
-      }, 10);
-
-      await buildPromise;
-
-      // Check that spawn was only called once (for build, not for relaunch)
-      expect(spawn).toHaveBeenCalledTimes(1);
-    });
+  it("clears the lock before a forced build", async () => {
+    const unlock = vi.spyOn(state, "forceUnlock").mockResolvedValue(true);
+    const locked = vi.spyOn(state, "isLocked");
+    const builder = new ExecutableBuilder(cli, root, logger, state);
+    finishBuild(0);
+    expect((await builder.build([], { force: true })).status).toBe("success");
+    expect(unlock).toHaveBeenCalledWith("cli");
+    expect(unlock).toHaveBeenCalledBefore(vi.mocked(spawn));
+    expect(locked).not.toHaveBeenCalled();
   });
-});
 
-describe("Error Handling", () => {
-  it("should handle process spawn errors", async () => {
-    const target: ExecutableTarget = {
-      name: "cli",
-      type: "executable",
-      enabled: true,
-      buildCommand: "nonexistent-command",
-      outputPath: "./dist/cli",
-      watchPaths: ["src/**/*.ts"],
-    };
+  it("records the bundle ID without launching the app when autoRelaunch is off", async () => {
+    const builder = new AppBundleBuilder(app, root, logger, state);
+    finishBuild(0);
+    expect((await builder.build([])).status).toBe("success");
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.stringContaining("[mac-app] Building with 0 changed file(s)"),
+    );
+    expect((await state.readState(app.name))?.appInfo?.bundleId).toBe(app.bundleId);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
 
-    const builder = new ExecutableBuilder(target, "/test/project", mockLogger, mockStateManager);
-
-    const mockProcess = new MockChildProcess();
-    vi.mocked(spawn).mockReturnValue(mockProcess as ReturnType<typeof spawn>);
-
-    // Mock state manager methods
-    vi.mocked(mockStateManager.isLocked).mockResolvedValue(false);
-    vi.mocked(mockStateManager.initializeState).mockResolvedValue({
-      target: target.name,
-      projectName: "test-project",
-      projectRoot: "/test/project",
-      process: {
-        pid: process.pid,
-        hostname: "test-host",
-        isActive: true,
-        lastHeartbeat: new Date().toISOString(),
-      },
-      lastBuild: null,
-      buildHistory: [],
-    });
-    vi.mocked(mockStateManager.updateBuildStatus).mockResolvedValue(undefined);
-
-    // Start the build
-    const buildPromise = builder.build([]);
-
-    // Simulate spawn error
-    setTimeout(() => {
-      mockProcess.emit("error", new Error("spawn nonexistent-command ENOENT"));
-    }, 10);
-
-    const result = await buildPromise;
-
-    expect(result.status).toBe("failure");
-    expect(result.error).toContain("spawn nonexistent-command ENOENT");
+  it("includes Xcode diagnostics in the saved failure summary", async () => {
+    const builder = new AppBundleBuilder(app, root, logger, state);
+    const diagnostic = "ContentView.swift:42:5: error: cannot find 'unknownFunction' in scope";
+    finishBuild(1, diagnostic);
+    expect((await builder.build([])).status).toBe("failure");
+    expect((await state.readState(app.name))?.lastBuild?.errorSummary).toBe(diagnostic);
   });
 });
