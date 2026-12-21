@@ -1,5 +1,4 @@
 import chalk from "chalk";
-import { existsSync } from "fs";
 import ora from "ora";
 
 import type { PoltergeistState } from "../state.js";
@@ -19,30 +18,16 @@ export function getStateFile(projectRoot: string, targetName: string): string | 
 }
 
 export function isPoltergeistRunning(state: PoltergeistState | null): boolean {
-  if (!state || !state.process) {
-    return false;
-  }
-
-  // Check if process is marked as active and heartbeat is recent (within last 10 seconds)
-  if (state.process.lastHeartbeat) {
-    const heartbeatAge = Date.now() - new Date(state.process.lastHeartbeat).getTime();
-    return state.process.isActive && heartbeatAge < 10_000;
-  }
-
-  return false;
+  if (!state?.process?.lastHeartbeat || !state.process.isActive) return false;
+  return Date.now() - new Date(state.process.lastHeartbeat).getTime() < 10_000;
 }
 
 export async function getBuildStatus(
   projectRoot: string,
   target: Target,
-  options?: { checkProcessForBuilding?: boolean },
 ): Promise<"building" | "failed" | "success" | "unknown" | "poltergeist-not-running"> {
   try {
     const stateFilePath = FileSystemUtils.getStateFilePath(projectRoot, target.name);
-
-    if (!existsSync(stateFilePath)) {
-      return "unknown";
-    }
 
     const state = FileSystemUtils.readJsonFileStrict<PoltergeistState>(stateFilePath);
 
@@ -54,23 +39,10 @@ export async function getBuildStatus(
       return "poltergeist-not-running";
     }
 
-    if (state.lastBuild) {
-      if (BuildStatusManager.isBuilding(state.lastBuild)) {
-        if (options?.checkProcessForBuilding && state.process && !state.process.isActive) {
-          return "unknown";
-        }
-        return "building";
-      }
-
-      if (BuildStatusManager.isFailure(state.lastBuild)) {
-        return "failed";
-      }
-
-      if (BuildStatusManager.isSuccess(state.lastBuild)) {
-        return "success";
-      }
-    }
-
+    if (!state.lastBuild) return "unknown";
+    if (BuildStatusManager.isBuilding(state.lastBuild)) return "building";
+    if (BuildStatusManager.isFailure(state.lastBuild)) return "failed";
+    if (BuildStatusManager.isSuccess(state.lastBuild)) return "success";
     return "unknown";
   } catch (error) {
     console.warn(
@@ -85,13 +57,9 @@ export async function getBuildStatus(
   }
 }
 
-export function warnIfBuildStaleByAge(
-  projectRoot: string,
-  targetName: string,
-  maxAgeMinutes = 10,
-): void {
+export function warnIfBuildStaleByAge(projectRoot: string, targetName: string): void {
   const statePath = getStateFile(projectRoot, targetName);
-  if (!statePath || !existsSync(statePath)) return;
+  if (!statePath) return;
 
   try {
     const state = FileSystemUtils.readJsonFileStrict<PoltergeistState>(statePath);
@@ -102,7 +70,7 @@ export function warnIfBuildStaleByAge(
     const ageMs = Date.now() - new Date(ts).getTime();
     if (Number.isNaN(ageMs)) return;
 
-    const threshold = maxAgeMinutes * 60_000;
+    const threshold = 10 * 60_000;
     if (ageMs > threshold) {
       const ageMinutes = Math.floor(ageMs / 60_000);
       const formatted = new Date(ts).toLocaleTimeString([], {
@@ -131,7 +99,6 @@ export async function waitForBuildCompletion(
 ): Promise<"success" | "failed" | "timeout"> {
   const startTime = Date.now();
   const supportsRichTTY = hasRichTTY();
-  const shouldStreamLogs = supportsRichTTY && logOptions.showLogs;
 
   const spinner = supportsRichTTY
     ? ora({
@@ -169,7 +136,7 @@ export async function waitForBuildCompletion(
         ),
       ),
     );
-    if (logOptions.showLogs && !shouldStreamLogs) {
+    if (logOptions.showLogs) {
       console.log(
         chalk.gray(
           poltergeistMessage(
@@ -186,74 +153,41 @@ export async function waitForBuildCompletion(
   let timeInterval: NodeJS.Timeout | null = null;
   if (spinner) {
     timeInterval = setInterval(() => {
-      const elapsed = Date.now() - startTime;
-
-      if (shouldStreamLogs) {
-        const logLines = readLastLines(logFile, logOptions.logLines);
-
-        if (logLines.length > 0) {
-          const logText = logLines.map((line) => `│ ${line.trim()}`).join("\n");
-          spinner.text = `Build in progress... ${Math.round(elapsed / 100) / 10}s\n${logText}`;
-        } else {
-          spinner.text = `Build in progress... ${Math.round(elapsed / 100) / 10}s`;
-        }
-      } else {
-        spinner.text = `Build in progress... ${Math.round(elapsed / 100) / 10}s`;
-      }
+      const seconds = Math.round((Date.now() - startTime) / 100) / 10;
+      const lines = logOptions.showLogs ? readLastLines(logFile, logOptions.logLines) : [];
+      spinner.text =
+        `Build in progress... ${seconds}s` + lines.map((line) => `\n│ ${line.trim()}`).join("");
     }, 100);
   }
 
-  const clearStatusInterval = () => {
-    if (timeInterval) {
-      clearInterval(timeInterval);
-      timeInterval = null;
-    }
-  };
-
   try {
     while (Date.now() - startTime < timeoutMs) {
-      const status = await getBuildStatus(projectRoot, target, { checkProcessForBuilding: true });
-
-      if (status === "success") {
-        clearStatusInterval();
-        reportSuccess("Build completed successfully");
-        return "success";
+      let status = await getBuildStatus(projectRoot, target);
+      if (status === "building") {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
       }
 
+      // Confirm an inconclusive transition once before falling back to the available artifact.
+      if (status !== "success" && status !== "failed") {
+        status = await getBuildStatus(projectRoot, target);
+      }
       if (status === "failed") {
-        clearStatusInterval();
         reportFailure("Build failed");
         return "failed";
       }
-
-      if (status !== "building") {
-        const finalStatus = await getBuildStatus(projectRoot, target, {
-          checkProcessForBuilding: true,
-        });
-
-        clearStatusInterval();
-
-        if (finalStatus === "success") {
-          reportSuccess("Build completed successfully");
-          return "success";
-        } else if (finalStatus === "failed") {
-          reportFailure("Build failed");
-          return "failed";
-        } else {
-          reportSuccess("Build process completed");
-          return "success";
-        }
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      reportSuccess(
+        status === "success" ? "Build completed successfully" : "Build process completed",
+      );
+      return "success";
     }
 
-    clearStatusInterval();
     reportFailure("Build timeout");
     return "timeout";
   } catch (error) {
-    clearStatusInterval();
     reportFailure("Build error");
     throw error;
+  } finally {
+    if (timeInterval) clearInterval(timeInterval);
   }
 }

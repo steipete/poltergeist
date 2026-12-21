@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import { spawn } from "child_process";
-import { constants } from "node:os";
+import { childExitStatus } from "../utils/command-runner.js";
 import { resolve as resolvePath } from "path";
 
 import type { Target } from "../types.js";
@@ -12,12 +12,6 @@ import {
   prepareLaunchInfo,
 } from "../utils/launch.js";
 import { isBinaryFresh, resolveBinaryPath } from "./binaries.js";
-
-// Node sets `code` to null when the child dies from a signal. Match
-// ChildProcessRunner: 128 + signal number, or 1 when no signal is named.
-function childExitStatus(code: number | null, signal: NodeJS.Signals | null): number {
-  return code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1);
-}
 
 export async function executeStaleWithWarning(
   targetName: string,

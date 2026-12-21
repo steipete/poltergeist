@@ -8,11 +8,12 @@ import {
   setupPolterErrorHandling,
 } from "./cli-shared/polter-command.js";
 import { PACKAGE_INFO } from "./cli/version.js";
-import { runWrapperWithDefaults } from "./polter/runner.js";
+import { showPolterHelp } from "./polter/help.js";
+import { runWrapper } from "./polter/runner.js";
 import { isMainModule, isPolterEntrypoint } from "./utils/paths.js";
 
 export { isBinaryFresh, resolveBinaryPath } from "./polter/binaries.js";
-export { runWrapper } from "./polter/runner.js";
+export { runWrapper };
 
 if (process.argv[1] && (isMainModule() || isPolterEntrypoint(process.argv[1]))) {
   const program = new Command();
@@ -30,7 +31,11 @@ if (process.argv[1] && (isMainModule() || isPolterEntrypoint(process.argv[1]))) 
 
   polterCommand.action(async (target: string | undefined, args: string[], options) => {
     const parsedOptions = parsePolterOptions(options);
-    await runWrapperWithDefaults(target, args, parsedOptions);
+    if (parsedOptions.help || !target) {
+      await showPolterHelp();
+      process.exit(0);
+    }
+    await runWrapper(target, args, parsedOptions);
   });
 
   setupPolterErrorHandling();
