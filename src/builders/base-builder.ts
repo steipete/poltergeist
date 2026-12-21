@@ -182,7 +182,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
       // Always capture output for error diagnosis
       const stdio: ("inherit" | "pipe")[] = ["inherit", "pipe", "pipe"];
       let logStream: WriteStream | null = null;
-      let buildSettled = false;
       let logStreamError: Error | undefined;
       let terminateTree: Promise<void> | undefined;
       let errorBuffer: string[] = [];
@@ -194,18 +193,6 @@ export abstract class BaseBuilder<T extends Target = Target> {
       const throttleMs = 300;
       let testCurrent = 0;
       let testTotal = 0;
-      // The log stream can fail before the child exits. Settle once so a later
-      // close or a second stream error cannot resolve a failed build or crash.
-      const resolveBuild = (): void => {
-        if (buildSettled) return;
-        buildSettled = true;
-        resolve();
-      };
-      const rejectBuild = (error: unknown): void => {
-        if (buildSettled) return;
-        buildSettled = true;
-        reject(error instanceof Error ? error : new Error(String(error)));
-      };
       const stopChild = (): void => {
         if (terminateTree) return;
         // Logging has failed irrecoverably. Kill the owned tree, including
@@ -425,7 +412,11 @@ export abstract class BaseBuilder<T extends Target = Target> {
         });
       }
 
+      let finishing = false;
       const finish = async (code: number | null, error?: Error) => {
+        // A failed spawn can emit both error and close before the log flush finishes.
+        if (finishing) return;
+        finishing = true;
         try {
           await finishLogStream();
         } catch (finishError) {
@@ -435,9 +426,8 @@ export abstract class BaseBuilder<T extends Target = Target> {
         process.off("SIGINT", onSigint);
         process.off("SIGTERM", onSigterm);
         if (this.currentProcess === child) this.currentProcess = undefined;
-        if (logStreamError) return rejectBuild(logStreamError);
-        if (buildSettled) return;
-        if (!error && code === 0) return resolveBuild();
+        if (logStreamError) return reject(logStreamError);
+        if (!error && code === 0) return resolve();
 
         let message = `Build process exited with code ${code}`;
         if (errorBuffer.length > 0) {
@@ -457,7 +447,7 @@ export abstract class BaseBuilder<T extends Target = Target> {
           this.logger.error(`Failed to store build error context: ${stateError}`);
         }
 
-        rejectBuild(error ?? new Error(message));
+        reject(error ?? new Error(message));
       };
       child.on("close", (code) => void finish(code));
       child.on("error", (error) => void finish(null, error));

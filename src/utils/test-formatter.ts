@@ -1,3 +1,5 @@
+import { stripAnsi } from "./ansi.js";
+
 export type FormatterKind = "auto" | "none" | "swift" | "ts";
 
 /**
@@ -8,28 +10,19 @@ export function formatTestOutput(
   lines: string[],
   formatter: FormatterKind = "auto",
   command?: string,
+  exitCode = 0,
 ): string[] {
-  const sanitized = sanitizeLines(lines);
   const effective = resolveFormatter(formatter, command);
-  if (effective === "none" || !effective) return lines;
-
-  if (effective === "swift") {
-    const summary = summarizeSwift(sanitized);
-    return summary ? [summary] : sanitized;
-  }
-  if (effective === "ts") {
-    const summary = summarizeTs(sanitized);
-    return summary ? [summary] : sanitized;
-  }
-  return lines;
+  if (!effective || effective === "none") return lines;
+  const sanitized = sanitizeLines(lines);
+  const summary =
+    effective === "swift" ? summarizeSwift(sanitized, exitCode) : summarizeTs(sanitized, exitCode);
+  return summary ? [summary] : sanitized;
 }
 
 function sanitizeLines(lines: string[]): string[] {
-  return lines.map((l) =>
-    l
-      // Drop ANSI escapes
-      .replace(/[\\u001b]\[[0-?]*[ -/]*[@-~]/g, "")
-      // Drop leading icons/bullets
+  return lines.map((line) =>
+    stripAnsi(line)
       .replace(/^[^\w]+/u, "")
       .trim(),
   );
@@ -52,14 +45,14 @@ function resolveFormatter(formatter: FormatterKind, command?: string): Formatter
   return null;
 }
 
-function summarizeSwift(lines: string[]): string | null {
-  // New Swift Testing summary
+function summarizeSwift(lines: string[], exitCode: number): string | null {
+  const passed = exitCode === 0 ? "PASS" : `FAIL · exit ${exitCode}`;
   const modern = lines.find((l) => /Test run with \d+ tests/i.test(l));
   if (modern) {
     const m = modern.match(/Test run with (\d+) tests.*(passed|failed).*after ([0-9.]+) seconds/i);
     if (m) {
       const tests = m[1];
-      const status = m[2].toLowerCase() === "passed" ? "PASS" : "FAIL";
+      const status = m[2].toLowerCase() === "passed" ? passed : "FAIL";
       const duration = m[3];
       const parts = [status, `${tests} tests`, `${duration}s`];
       return parts.join(" · ");
@@ -67,8 +60,9 @@ function summarizeSwift(lines: string[]): string | null {
   }
 
   // Prefer the "Executed X tests..." line
-  const exec = [...lines].reverse().find((l) => /Executed\s+\d+\s+tests/i.test(l));
-  const suite = [...lines].reverse().find((l) => /Test Suite '.*' (passed|failed)/i.test(l));
+  const reversed = [...lines].reverse();
+  const exec = reversed.find((l) => /Executed\s+\d+\s+tests/i.test(l));
+  const suite = reversed.find((l) => /Test Suite '.*' (passed|failed)/i.test(l));
 
   let tests: string | undefined;
   let failures: string | undefined;
@@ -85,7 +79,7 @@ function summarizeSwift(lines: string[]): string | null {
   const status = failures !== undefined ? (failures === "0" ? "PASS" : "FAIL") : suiteStatus(suite);
   if (!status) return null;
 
-  const parts: string[] = [status];
+  const parts: string[] = [status === "PASS" ? passed : status];
   if (tests !== undefined) parts.push(`${tests} tests`);
   if (failures !== undefined) parts.push(`${failures} fail`);
   if (duration) parts.push(`${duration}s`);
@@ -102,29 +96,48 @@ function summarizeSwift(lines: string[]): string | null {
   return parts.join(" · ");
 }
 
-function summarizeTs(lines: string[]): string | null {
-  // Look for "Tests: X failed, Y passed" and "Time:"
-  const testsLine = lines.find((l) => /Tests:\s+/i.test(l));
-  const timeLine = lines.find((l) => /Time:\s+/i.test(l));
+function summarizeTs(lines: string[], exitCode: number): string | null {
+  let summary: string | undefined;
+  let runError: string | undefined;
+  let time: string | undefined;
+  let duration: string | undefined;
+  const failedCount = /\b[1-9]\d*\s+failed\b/i;
+  for (const line of lines) {
+    // Workspace and timestamp prefixes vary. Require numeric totals after the label.
+    const tests = line.match(
+      /\bTests:?\s+(\d+\s+(?:failed|passed|skipped|todo|pending|total)\b.*)/i,
+    )?.[1];
+    if (tests && (!summary || (!failedCount.test(summary) && failedCount.test(tests)))) {
+      if (summary) {
+        time = undefined;
+        duration = undefined;
+      }
+      summary = tests.replace(/\s+/g, " ");
+    }
+    time ??= line.match(/\bTime:\s+(.+)/i)?.[1];
+    duration ??= line.match(/\bDuration\s+(\d\S*)/i)?.[1];
 
-  let status: "PASS" | "FAIL" | null = null;
-  let summary = "";
-
-  if (testsLine) {
-    const m = testsLine.match(/Tests:\s+(.*)/i);
-    if (m) summary = m[1].trim();
-    if (/failed\s*[,|]/i.test(testsLine) && !/0\s+failed/i.test(testsLine)) status = "FAIL";
-    else status = "PASS";
+    // Vitest can fail during collection or after every individual test passed.
+    const files = line.match(/\b(?:Test Files|Test Suites:)\s+\d+.*$/i)?.[0];
+    if (files && failedCount.test(files)) runError = files.replace(/\s+/g, " ");
+    runError ??= line.match(/\bErrors\s+[1-9]\d*\s+errors?\b/i)?.[0].replace(/\s+/g, " ");
   }
 
-  const time = timeLine ? timeLine.replace(/.*Time:\s*/i, "").trim() : "";
+  if (!summary && !runError) {
+    if (!exitCode) return time || null;
+    if (!time && !duration) return null;
+  }
 
-  const parts = [];
-  if (status) parts.push(status);
-  if (summary) parts.push(summary.replace(/\s+/g, " "));
-  if (time) parts.push(time);
-
-  return parts.length > 0 ? parts.join(" · ") : null;
+  const failedTests = failedCount.test(summary ?? "");
+  if (exitCode && !failedTests && !runError) {
+    runError =
+      lines.find((line) => /^(?:error|fatal)\b/i.test(line)) ??
+      (!summary ? lines.find((line) => !/\b(?:Time:|Duration)\s+/i.test(line)) : undefined) ??
+      `exit ${exitCode}`;
+  }
+  return [failedTests || runError ? "FAIL" : "PASS", runError, summary, time ?? duration]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function suiteStatus(line?: string): "PASS" | "FAIL" | null {

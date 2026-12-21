@@ -1,14 +1,3 @@
-//
-//  notifier-wrapper.ts
-//  Poltergeist
-//
-
-/**
- * ESM wrapper for node-notifier CommonJS module.
- * Uses dynamic import to load the CommonJS module lazily,
- * allowing Bun bytecode compilation to proceed.
- */
-
 export interface NotificationOptions {
   title: string;
   message: string;
@@ -18,86 +7,41 @@ export interface NotificationOptions {
   appIcon?: string;
 }
 
-class NotifierWrapper {
-  private notifierModule: any = null;
-  private loadAttempted = false;
-
-  /**
-   * Lazily loads the node-notifier module.
-   * Falls back gracefully if the module is not available.
-   */
-  private async loadNotifier(): Promise<any> {
-    if (this.loadAttempted) {
-      return this.notifierModule;
-    }
-
-    this.loadAttempted = true;
-
-    try {
-      // Dynamic import of CommonJS module
-      // This allows Bun to compile without the dependency
-      const module = await import("node-notifier");
-      this.notifierModule = module.default || module;
-      return this.notifierModule;
-    } catch (error) {
-      console.debug("node-notifier not available, notifications disabled:", error);
-      return null;
-    }
-  }
-
-  /**
-   * Send a notification using node-notifier if available.
-   * Silently fails if node-notifier is not installed or cannot be loaded.
-   */
-  async notify(options: NotificationOptions): Promise<void> {
-    const notifier = await this.loadNotifier();
-
-    if (!notifier) {
-      // Silently skip notification if module not available
-      return;
-    }
-
-    try {
-      // Map our options to node-notifier format
-      const notifierOptions: any = {
-        title: options.title,
-        message: options.message,
-        timeout: options.timeout,
-      };
-
-      // Handle sound option
-      if (options.sound !== undefined) {
-        notifierOptions.sound = options.sound;
-      }
-
-      // Handle icon options
-      if (options.appIcon) {
-        notifierOptions.appIcon = options.appIcon;
-      } else if (options.icon) {
-        notifierOptions.icon = options.icon;
-      }
-
-      // Call node-notifier's notify method
-      notifier.notify(notifierOptions);
-    } catch (error) {
-      // Silently fail - notifications are non-critical
-      console.debug("Notification failed:", error);
-    }
-  }
-
-  /**
-   * Check if notifications are available.
-   * Useful for debugging or conditional features.
-   */
-  async isAvailable(): Promise<boolean> {
-    const notifier = await this.loadNotifier();
-    return notifier !== null;
+// Keep the CommonJS dependency lazy for the Bun build. All callers share the
+// in-flight import, including notifications that arrive before it resolves.
+async function loadNotifier() {
+  try {
+    const module = await import("node-notifier");
+    return module.default ?? module;
+  } catch (error) {
+    console.debug("node-notifier not available, notifications disabled:", error);
+    return null;
   }
 }
 
-// Create singleton instance
-const notifier = new NotifierWrapper();
+let loading: ReturnType<typeof loadNotifier> | undefined;
 
-// Export both named and default exports for compatibility
-export { notifier };
+export const notifier = {
+  async isAvailable(): Promise<boolean> {
+    return (await (loading ??= loadNotifier())) !== null;
+  },
+
+  async notify(options: NotificationOptions): Promise<void> {
+    const client = await (loading ??= loadNotifier());
+    if (!client) return;
+
+    const { title, message, timeout, sound, appIcon, icon } = options;
+    const payload: NotificationOptions = { title, message, timeout };
+    if (sound !== undefined) payload.sound = sound;
+    if (appIcon) payload.appIcon = appIcon;
+    else if (icon) payload.icon = icon;
+
+    try {
+      client.notify(payload);
+    } catch (error) {
+      console.debug("Notification failed:", error);
+    }
+  },
+};
+
 export default notifier;
