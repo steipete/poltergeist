@@ -297,10 +297,6 @@ export class StateManager implements IStateManager {
     return unlocked;
   }
 
-  /**
-   * Writes state to file using write-file-atomic for robust cross-platform atomic writes.
-   * This prevents corruption during concurrent writes and handles Windows race conditions.
-   */
   private async writeState(targetName: string, updateProcessInfo = true): Promise<void> {
     const state = this.states.get(targetName);
     if (!state) return;
@@ -316,13 +312,8 @@ export class StateManager implements IStateManager {
         state.process = ProcessManager.updateProcessInfo(state.process);
       }
 
-      // Use write-file-atomic for robust cross-platform atomic writes
-      // This handles temp file creation, writing, and atomic rename automatically
-      // with proper Windows race condition handling
       await writeFileAtomic(stateFile, JSON.stringify(state, null, 2), {
-        // Ensure proper file encoding
         encoding: "utf8",
-        // Create temp files in the same directory for atomic rename
         tmpfileCreated: (tmpfile: string) => {
           this.logger.debug(`Created temp file for ${targetName}: ${tmpfile}`);
         },
