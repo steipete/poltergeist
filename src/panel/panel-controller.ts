@@ -413,7 +413,6 @@ export class StatusPanelController {
       const summary = computeSummary(targets, {
         scriptFailures: this.snapshot.summary.scriptFailures ?? 0,
       });
-      const paused = Boolean((statusMap as any)._paused);
       let git = this.snapshot.git;
       let gitMs = 0;
       if (options?.refreshGit) {
@@ -433,7 +432,8 @@ export class StatusPanelController {
         lastUpdated: Date.now(),
         statusScripts: this.snapshot.statusScripts,
         summaryScripts: this.snapshot.summaryScripts,
-        paused,
+        // A status-only client doesn't poll the flag after startup.
+        paused: FileSystemUtils.readPauseFlag(this.options.projectRoot),
       };
 
       this.emitSnapshot();

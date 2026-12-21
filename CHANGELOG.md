@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Show the current pause flag in the terminal panel so pressing `r` resumes builds after `p` even when the daemon runs separately.
 - Wait for every queued startup build even when targets finish immediately, report early failures, and deliver build notifications once.
 - Run non-executable `.cjs` scripts through Node when `polter` falls back to a local file without a configured target.
 - Update semver to 7.8.6 for GHSA-rfgr-cjwv-66j6, refresh file matching and terminal rendering dependencies, and remove an unused atomic-write dependency. Thanks @dependabot!

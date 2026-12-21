@@ -1,6 +1,6 @@
 # Poltergeist Panel Guide
 
-This doc covers how the `polter panel` TUI is populated, how summaries (AI/Git/custom) are selected and rendered, and how to wire project-specific scripts into the view.
+Run `poltergeist panel` from a project directory in an interactive terminal.
 
 ## Anatomy
 - **Header**: project name, branch/upstream status, counts for building/failed/running daemons.
@@ -12,18 +12,19 @@ This doc covers how the `polter panel` TUI is populated, how summaries (AI/Git/c
 ## Keybindings
 - `↑/↓` move selection (targets → Summary row → custom summary rows).
 - `←/→` when on Summary cycles summary modes (AI, Git, custom). On targets, cycles log channels (or toggles all/tests when only one channel).
-- `r` forces an immediate refresh of targets, Git, status scripts, and summary scripts.
+- `p` pauses automatic builds. While paused, `r` resumes them. Otherwise `r` refreshes targets, Git and scripts.
+- `s` starts or stops the daemon. `b` shows all log lines, `t` filters test lines and `d` dismisses the script banner.
 - `q` / `Ctrl+C` exits.
 
 Selected non-build channels take precedence over legacy build logs. When the selected channel has no unambiguous log file, the panel falls back to the target's legacy log, then the project log. A channel path that also belongs to another configured target is skipped to avoid displaying that target's output. The default build channel keeps its existing log precedence.
 
 ## Configuration (poltergeist.config.json)
 
-### statusScripts (unchanged)
+### statusScripts
 - Run on their own cooldown; results render under each target or in the global block.
 - Fields: `label`, `command`, optional `targets`, `cooldownSeconds`, `timeoutSeconds`, `maxLines`, `formatter`.
 
-### summaryScripts (new)
+### summaryScripts
 Custom summaries shown alongside AI/Git.
 
 Fields:
@@ -73,6 +74,7 @@ Behavior:
 - For long-running checks, raise `timeoutSeconds` rather than stretching `refreshSeconds` if you need frequent updates.
 
 ## Terminal settings and diagnostics
+- Set `POLTERGEIST_MONOCHROME=1` to disable panel colors. See [profiling](pitui.md) for refresh timings.
 - `PI_HARDWARE_CURSOR=1` enables the hardware cursor when a component supplies a cursor position.
 - `PI_CLEAR_ON_SHRINK=1` clears trailing content when a panel frame becomes shorter. Both settings remain disabled when unset or set to any value other than `1`.
 - Renderer crash diagnostics are stored in `~/.poltergeist-panel/pi-tui-crash.log`. The directory and files are restricted to the current user (0700/0600 on POSIX; an explicit current-user-only ACL on Windows); unsafe existing paths, including macOS paths with extended ACLs, stop panel startup instead of falling back to shared temporary storage. Crash dumps can include displayed build logs, so inspect them before sharing.
