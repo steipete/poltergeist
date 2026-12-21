@@ -15,7 +15,6 @@ export default defineConfig({
       // Skip integration tests that spawn real processes in CI
       'tests/daemon-no-targets.test.ts',
       // Skip tests with known timeout issues in CI environments
-      'test/daemon-resilience.test.ts',
       'test/watchman.test.ts',
     ],
     coverage: {
@@ -28,7 +27,6 @@ export default defineConfig({
         'apps/',
         '*.config.ts',
         '*.config.js',
-        'src/utils/bun-spawn.ts', // Platform-specific
         'src/utils/watchman-wrapper.ts', // External dependency wrapper
       ],
     },

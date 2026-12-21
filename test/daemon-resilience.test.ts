@@ -1,410 +1,187 @@
-import { existsSync, mkdirSync, rmSync } from "fs";
+import { ChildProcess, spawn } from "child_process";
+import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnBunDaemon, type bunRuntime } from "../src/daemon/daemon-manager-bun.js";
 import { DaemonManager } from "../src/daemon/daemon-manager.js";
-import { createLogger } from "../src/logger.js";
+import { ProcessManager } from "../src/utils/process-manager.js";
 import type { PoltergeistConfig } from "../src/types.js";
+import { createMockLogger } from "./helpers.js";
 
-// Mock child_process module (Node path uses spawn with IPC)
-vi.mock("child_process", () => {
-  const spawn = vi.fn();
-  return { spawn };
-});
-
-// Mock ProcessManager
-vi.mock("../src/utils/process-manager.js", () => ({
-  ProcessManager: {
-    isProcessAlive: vi.fn(),
-  },
+vi.mock("child_process", async (original) => ({
+  ...(await original<typeof import("child_process")>()),
+  spawn: vi.fn(),
 }));
 
-// Import after mocking
-import { spawn } from "child_process";
-import { ProcessManager } from "../src/utils/process-manager.js";
+const config: PoltergeistConfig = { version: "1.0", projectType: "node", targets: [] };
 
-const mockSpawn: ReturnType<typeof vi.fn> = spawn as ReturnType<typeof vi.fn>;
-const mockIsProcessAlive: ReturnType<typeof vi.fn> = ProcessManager.isProcessAlive as ReturnType<
-  typeof vi.fn
->;
+// The manager creates the state directory asynchronously. Wait for spawn before advancing time.
+function nextChild() {
+  const ready = Promise.withResolvers<ChildProcess>();
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    const child = new ChildProcess();
+    vi.spyOn(child, "kill").mockReturnValue(true);
+    vi.spyOn(child, "unref").mockImplementation(() => {});
+    child.disconnect = vi.fn();
+    ready.resolve(child);
+    return child;
+  });
+  return ready.promise;
+}
 
-const skipLongRuns = process.env.CI === "true" || process.env.POLTERGEIST_COVERAGE_MODE === "true";
-const createMockChild = (pid = 12345) => ({
-  pid,
-  once: vi.fn(),
-  on: vi.fn(),
-  unref: vi.fn(),
-  disconnect: vi.fn(),
-  kill: vi.fn(),
-});
-
-describe.skipIf(skipLongRuns)("daemon resilience", () => {
-  let testDir: string;
-  let daemonManager: DaemonManager;
-  let logger: ReturnType<typeof createLogger>;
+describe("daemon startup", () => {
+  let projectRoot: string;
+  let manager: DaemonManager;
 
   beforeEach(() => {
-    // Create a temporary test directory
-    testDir = join(tmpdir(), `daemon-test-${Date.now()}`);
-    mkdirSync(testDir, { recursive: true });
-
-    // Create logger
-    logger = createLogger(join(testDir, "test.log"), "error");
-
-    // Create daemon manager
-    daemonManager = new DaemonManager(logger);
-
-    // Reset all mocks
-    vi.clearAllMocks();
+    projectRoot = mkdtempSync(join(tmpdir(), "daemon-startup-"));
+    vi.stubEnv("POLTERGEIST_STATE_DIR", projectRoot);
+    vi.stubEnv("POLTERGEIST_DAEMON_TIMEOUT", undefined);
+    vi.useFakeTimers();
+    manager = new DaemonManager(createMockLogger());
   });
 
-  afterEach(async () => {
-    // Restore all mocks first
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
+    vi.mocked(spawn).mockReset();
+    rmSync(projectRoot, { recursive: true, force: true, maxRetries: 3 });
+  });
 
-    // Clean up test directory with retry for Windows
-    if (existsSync(testDir)) {
-      try {
-        rmSync(testDir, { recursive: true, force: true });
-      } catch (error: any) {
-        // On Windows, sometimes files are still locked - wait and retry
-        if (error.code === "ENOTEMPTY" || error.code === "EBUSY") {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          try {
-            rmSync(testDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-          } catch {
-            // Ignore cleanup errors - test directory will be cleaned on next run
-          }
-        }
+  it.each([
+    [undefined, 30000],
+    ["5000", 5000],
+    ["0", 30000],
+    ["invalid", 30000],
+  ] as const)("enforces the startup deadline for %s without retrying", async (value, delay) => {
+    vi.stubEnv("POLTERGEIST_DAEMON_TIMEOUT", value);
+    const spawned = nextChild();
+    const startup = manager.startDaemonWithRetry(config, { projectRoot });
+    const rejected = expect(startup).rejects.toThrow(
+      `Daemon startup timeout after ${delay}ms. Try setting POLTERGEIST_DAEMON_TIMEOUT`,
+    );
+    const child = await spawned;
+    await vi.advanceTimersByTimeAsync(delay - 1);
+    expect(child.kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    expect(child.kill).toHaveBeenCalledOnce();
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])(
+    "backs off for one and two seconds before a final attempt (success=%s)",
+    async (success) => {
+      const attempts = [nextChild(), nextChild(), nextChild()];
+      const startup = manager.startDaemonWithRetry(config, { projectRoot });
+      const result = success
+        ? expect(startup).resolves.toBe(12345)
+        : expect(startup).rejects.toThrow(
+            "Failed to start daemon after 3 attempts: startup failed",
+          );
+      const failure = { type: "error", error: "startup failed" };
+      for (const [i, delay] of [1000, 2000].entries()) {
+        (await attempts[i]).emit("message", failure);
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(spawn).toHaveBeenCalledTimes(i + 1);
+        await vi.advanceTimersByTimeAsync(1);
       }
-    }
+      const last = await attempts[2];
+      last.emit("message", success ? { type: "started", pid: 12345 } : failure);
+      await result;
+      expect(spawn).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+      if (success) {
+        expect(last.disconnect).toHaveBeenCalledOnce();
+        expect(last.unref).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
+  it("rejects another start while the recorded daemon is alive", async () => {
+    const spawned = nextChild();
+    const startup = manager.startDaemonWithRetry(config, { projectRoot });
+    (await spawned).emit("message", { type: "started", pid: 12345 });
+    await startup;
+    vi.spyOn(ProcessManager, "isProcessAlive").mockReturnValue(true);
+    await expect(manager.startDaemonWithRetry(config, { projectRoot }, 1)).rejects.toThrow(
+      "Daemon already running",
+    );
+    expect(spawn).toHaveBeenCalledOnce();
   });
 
-  describe("timeout configuration", () => {
-    it("should use default timeout of 30 seconds", async () => {
+  it("retains the last spawn error when retries run out", async () => {
+    const failed = Promise.withResolvers<void>();
+    vi.mocked(spawn).mockImplementation(() => {
+      failed.resolve();
+      throw new Error("spawn ENOMEM");
+    });
+    const result = expect(manager.startDaemonWithRetry(config, { projectRoot }, 2)).rejects.toThrow(
+      "Failed to start daemon after 2 attempts: spawn ENOMEM",
+    );
+    await failed.promise;
+    await vi.advanceTimersByTimeAsync(1000);
+    await result;
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["error", "exit"])("cancels the startup timer on %s", async (event) => {
+    const spawned = nextChild();
+    const startup = manager.startDaemonWithRetry(config, { projectRoot }, 1);
+    const child = await spawned;
+    if (event === "error") child.emit("error", new Error("crashed"));
+    else child.emit("exit", 2, null);
+    await expect(startup).rejects.toThrow(
+      event === "error" ? "Failed to spawn daemon: crashed" : "Daemon exited with code 2",
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("Bun standalone startup", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it.each(["started", "error", "no IPC"])(
+    "handles %s after detaching the daemon",
+    async (response) => {
       vi.useFakeTimers();
-
-      // Mock fork to simulate slow daemon startup
-      const mockChild = createMockChild();
-
-      mockSpawn.mockReturnValue(mockChild as any);
-
-      // Set up the mock to not send a message (simulating timeout)
-      mockChild.once.mockImplementation((event, _callback) => {
-        if (event === "message") {
-          // Don't call the callback to simulate timeout
-        }
-      });
-
-      const config: PoltergeistConfig = {
-        version: "1.0",
-        projectType: "node",
-        targets: [],
-      };
-
-      // Start the daemon (non-blocking promise)
-      const daemonPromise = daemonManager.startDaemonWithRetry(
-        config,
-        {
-          projectRoot: testDir,
-        },
-        1,
-      ); // Only 1 retry to speed up test
-
-      // Advance timers by 30 seconds
-      await vi.advanceTimersByTimeAsync(30000);
-
-      // Should timeout after 30 seconds
-      await expect(daemonPromise).rejects.toThrow(/Daemon startup timeout after 30000ms/);
-
-      vi.useRealTimers();
-    });
-
-    it("should respect POLTERGEIST_DAEMON_TIMEOUT environment variable", async () => {
-      // Set custom timeout
-      process.env.POLTERGEIST_DAEMON_TIMEOUT = "5000";
-
-      // Mock fork to simulate slow daemon startup
-      const mockChild = createMockChild();
-
-      mockSpawn.mockReturnValue(mockChild as any);
-
-      // Set up the mock to not send a message (simulating timeout)
-      mockChild.once.mockImplementation((event, _callback) => {
-        if (event === "message") {
-          // Don't call the callback to simulate timeout
-        }
-      });
-
-      const config: PoltergeistConfig = {
-        version: "1.0",
-        projectType: "node",
-        targets: [],
-      };
-
-      const startTime = Date.now();
-
-      // Should timeout after 5 seconds (custom timeout)
-      await expect(
-        daemonManager.startDaemonWithRetry(
-          config,
-          {
-            projectRoot: testDir,
-          },
-          1,
-        ), // Only 1 retry to speed up test
-      ).rejects.toThrow(/Daemon startup timeout after 5000ms/);
-
-      const elapsed = Date.now() - startTime;
-
-      // Should have taken at least 5 seconds but less than 10
-      expect(elapsed).toBeGreaterThanOrEqual(4500);
-      expect(elapsed).toBeLessThan(10000);
-
-      // Clean up environment variable
-      delete process.env.POLTERGEIST_DAEMON_TIMEOUT;
-    }, 15000); // Increase test timeout
-  });
-
-  describe("retry logic", () => {
-    it("should retry daemon startup on failure", async () => {
-      let attemptCount = 0;
-
-      // Mock fork to simulate failures then success
-      mockSpawn.mockImplementation(() => {
-        attemptCount++;
-
-        const mockChild = createMockChild();
-
-        mockChild.once.mockImplementation((event, callback) => {
-          if (event === "message") {
-            setTimeout(() => {
-              if (attemptCount < 3) {
-                // Fail first 2 attempts
-                callback({ type: "error", error: "Startup failed" });
-              } else {
-                // Succeed on 3rd attempt
-                callback({ type: "started", pid: 12345 });
-              }
-            }, 100);
-          }
-        });
-
-        return mockChild as any;
-      });
-
-      const config: PoltergeistConfig = {
-        version: "1.0",
-        projectType: "node",
-        targets: [],
-      };
-
-      // Should succeed after retries
-      const pid = await daemonManager.startDaemonWithRetry(config, {
-        projectRoot: testDir,
-      });
-
-      expect(pid).toBe(12345);
-      expect(attemptCount).toBe(3);
-    });
-
-    it("should use exponential backoff between retries", async () => {
-      let attemptCount = 0;
-      const attemptTimes: number[] = [];
-
-      // Mock fork to simulate all failures
-      mockSpawn.mockImplementation(() => {
-        attemptCount++;
-        attemptTimes.push(Date.now());
-
-        const mockChild = createMockChild();
-
-        mockChild.once.mockImplementation((event, callback) => {
-          if (event === "message") {
-            setTimeout(() => {
-              callback({ type: "error", error: "Startup failed" });
-            }, 50);
-          }
-        });
-
-        return mockChild as any;
-      });
-
-      const config: PoltergeistConfig = {
-        version: "1.0",
-        projectType: "node",
-        targets: [],
-      };
-
-      // Should fail after all retries
-      await expect(
-        daemonManager.startDaemonWithRetry(
-          config,
-          {
-            projectRoot: testDir,
-          },
-          3,
-        ),
-      ).rejects.toThrow(/Failed to start daemon after 3 attempts/);
-
-      expect(attemptCount).toBe(3);
-
-      // Check exponential backoff timing
-      // First retry after ~1 second
-      const firstDelay = attemptTimes[1] - attemptTimes[0];
-      expect(firstDelay).toBeGreaterThanOrEqual(1000);
-      expect(firstDelay).toBeLessThan(1500);
-
-      // Second retry after ~2 seconds
-      const secondDelay = attemptTimes[2] - attemptTimes[1];
-      expect(secondDelay).toBeGreaterThanOrEqual(2000);
-      expect(secondDelay).toBeLessThan(2500);
-    }, 10000); // Increase test timeout
-  });
-
-  describe("concurrent startup handling", () => {
-    it("should prevent concurrent daemon startups", async () => {
-      // Mock fork to simulate successful startup
-      const mockChild = createMockChild();
-
-      mockSpawn.mockReturnValue(mockChild as any);
-
-      const messageCallbacks: any[] = [];
-      mockChild.once.mockImplementation((event, callback) => {
-        if (event === "message") {
-          messageCallbacks.push(callback);
-        }
-      });
-
-      const config: PoltergeistConfig = {
-        version: "1.0",
-        projectType: "node",
-        targets: [],
-      };
-
-      // Start first daemon (don't await yet)
-      const firstPromise = daemonManager.startDaemonWithRetry(config, {
-        projectRoot: testDir,
-      });
-
-      // Wait a bit and complete the first startup
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      messageCallbacks[0]({ type: "started", pid: 12345 });
-
-      // Wait for first to complete
-      const firstPid = await firstPromise;
-      expect(firstPid).toBe(12345);
-
-      // Mock process as alive for the second startup attempt
-      mockIsProcessAlive.mockReturnValue(true);
-
-      // Try to start second daemon (should fail because one is already running)
-      await expect(
-        daemonManager.startDaemonWithRetry(config, {
-          projectRoot: testDir,
-        }),
-      ).rejects.toThrow(/Daemon already running for this project/);
-    }, 10000); // Increase timeout for this test
-  });
-
-  describe("error handling", () => {
-    it("should handle fork errors gracefully", async () => {
-      // Mock fork to throw an error
-      mockSpawn.mockImplementation(() => {
-        throw new Error("Fork failed: ENOMEM");
-      });
-
-      const config: PoltergeistConfig = {
-        version: "1.0",
-        projectType: "node",
-        targets: [],
-      };
-
-      // Should handle the error and retry
-      await expect(
-        daemonManager.startDaemonWithRetry(
-          config,
-          {
-            projectRoot: testDir,
-          },
-          2,
-        ),
-      ).rejects.toThrow(/Failed to start daemon after 2 attempts.*Fork failed: ENOMEM/);
-    }, 10000);
-
-    it("should handle daemon crash during startup", async () => {
-      // Mock fork to simulate crash
-      mockSpawn.mockImplementation(() => {
-        const mockChild = createMockChild();
-
-        const errorCallbacks: any[] = [];
-        mockChild.once.mockImplementation((event, callback) => {
-          if (event === "error") {
-            errorCallbacks.push(callback);
-            // Simulate crash after a delay
-            setTimeout(() => {
-              callback(new Error("Daemon crashed"));
-            }, 100);
-          }
-        });
-
-        return mockChild as any;
-      });
-
-      const config: PoltergeistConfig = {
-        version: "1.0",
-        projectType: "node",
-        targets: [],
-      };
-
-      // Should handle the crash and retry
-      await expect(
-        daemonManager.startDaemonWithRetry(
-          config,
-          {
-            projectRoot: testDir,
-          },
-          1,
-        ),
-      ).rejects.toThrow(/Failed to start daemon after 1 attempts/);
-    });
-
-    it("should provide helpful error message on timeout", async () => {
-      // Set a short timeout for testing
-      process.env.POLTERGEIST_DAEMON_TIMEOUT = "1000";
-
-      // Mock fork to simulate slow startup
-      mockSpawn.mockImplementation(() => {
-        const mockChild = createMockChild();
-
-        mockChild.once.mockImplementation((_event, _callback) => {
-          // Never call the callback to simulate timeout
-        });
-
-        return mockChild as any;
-      });
-
-      const config: PoltergeistConfig = {
-        version: "1.0",
-        projectType: "node",
-        targets: [],
-      };
-
-      // Should timeout with helpful message
-      await expect(
-        daemonManager.startDaemonWithRetry(
-          config,
-          {
-            projectRoot: testDir,
-          },
-          1,
-        ),
-      ).rejects.toThrow(
-        /Daemon startup timeout after 1000ms.*Try setting POLTERGEIST_DAEMON_TIMEOUT/,
+      const unref = vi.fn();
+      const spawn = vi.fn<NonNullable<ReturnType<typeof bunRuntime>>["spawn"]>(() => ({
+        pid: 200,
+        unref,
+      }));
+      vi.stubGlobal("Bun", { spawn, file: (path: string) => path });
+      const result = spawnBunDaemon(
+        "poltergeist",
+        "args.json",
+        "/project",
+        "app.log",
+        createMockLogger(),
       );
-
-      // Clean up environment variable
-      delete process.env.POLTERGEIST_DAEMON_TIMEOUT;
-    }, 5000);
-  });
+      expect(spawn).toHaveBeenCalledWith(
+        ["poltergeist", "--daemon-mode", "args.json"],
+        expect.objectContaining({
+          cwd: "/project",
+          stdio: ["ignore", "app.log", "app.log"],
+        }),
+      );
+      expect(unref).toHaveBeenCalledOnce();
+      const [, options] = spawn.mock.calls[0];
+      if (response === "no IPC") {
+        await vi.advanceTimersByTimeAsync(2000);
+        await expect(result).resolves.toBe(200);
+      } else if (response === "started") {
+        options.ipc({ type: "started", pid: 300 });
+        await expect(result).resolves.toBe(300);
+      } else {
+        options.ipc({ type: "error", error: "failed to start" });
+        await expect(result).rejects.toThrow("failed to start");
+      }
+    },
+  );
 });
