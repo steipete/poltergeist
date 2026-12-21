@@ -14,8 +14,6 @@ export default defineConfig({
       'apps/**',
       // Skip integration tests that spawn real processes in CI
       'tests/daemon-no-targets.test.ts',
-      // Skip tests with known timeout issues in CI environments
-      'test/watchman.test.ts',
     ],
     coverage: {
       reporter: ['text', 'json', 'html'],

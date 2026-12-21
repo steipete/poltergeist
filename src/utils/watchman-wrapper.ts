@@ -98,10 +98,13 @@ export class WatchmanClientWrapper {
   }
 
   async end(): Promise<void> {
-    if (this.client) {
-      this.client.end();
-      this.client = undefined;
-    }
+    const client = this.client;
+    if (!client) return;
+    this.client = undefined;
+    this.loadPromise = undefined;
+    // fb-watchman can finish socket discovery after end() cancels its command queue.
+    client.once("connect", () => client.end());
+    client.end();
   }
 
   on(event: string, handler: (...args: any[]) => void): void {

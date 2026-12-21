@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "nod
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as watchman from "../src/utils/watchman-wrapper.js";
 import { SimpleLogger } from "../src/logger.js";
 import { Poltergeist } from "../src/poltergeist.js";
 import { ConfigurationManager } from "../src/utils/config-manager.js";
@@ -21,7 +22,16 @@ it.skipIf(!available).each(["poltergeist.config.json", "custom[dev].json", "conf
     const config = { version: "1.0", projectType: "node", watchman: { settlingDelay: 50 } };
     writeFileSync(configPath, JSON.stringify({ ...config, targets: [] }));
     const logger = new SimpleLogger(undefined, "error");
+    const transport = watchman.createWatchmanClient();
+    const factory = vi.spyOn(watchman, "createWatchmanClient").mockReturnValueOnce(transport);
     const deps = createDefaultDependencies(dir, logger);
+    factory.mockRestore();
+    const sync = (command: string) =>
+      new Promise<void>((resolve, reject) => {
+        void transport.command([command, dir, { sync_timeout: 3000 }], (error) =>
+          error ? reject(error) : resolve(),
+        );
+      });
     const app = new Poltergeist(
       await ConfigurationManager.loadConfigFromPath(configPath),
       dir,
@@ -31,14 +41,7 @@ it.skipIf(!available).each(["poltergeist.config.json", "custom[dev].json", "conf
     );
     try {
       await app.start(undefined, { waitForInitialBuilds: false });
-      // Synchronize the initial crawl before editing the watched file.
-      const clock = spawnSync("watchman", ["-j"], {
-        input: JSON.stringify(["clock", dir, { sync_timeout: 3000 }]),
-        encoding: "utf8",
-        timeout: 4000,
-      });
-      expect(clock.status, clock.stderr).toBe(0);
-      expect(JSON.parse(clock.stdout)).toHaveProperty("clock");
+      await sync("clock");
       writeFileSync(
         configPath,
         JSON.stringify({
@@ -55,6 +58,9 @@ it.skipIf(!available).each(["poltergeist.config.json", "custom[dev].json", "conf
           ],
         }),
       );
+      // A clock or query on another socket can observe the edit before this
+      // subscription has delivered it. Flush on the subscribing connection.
+      await sync("flush-subscriptions");
       await vi.waitFor(
         async () => {
           expect(await app.getStatus()).toHaveProperty("added-by-reload");

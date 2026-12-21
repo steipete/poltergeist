@@ -6,12 +6,13 @@ const mock = vi.hoisted(() => {
     release = resolve;
   });
   const on = vi.fn();
+  const once = vi.fn();
   const command = vi.fn((_args, callback) => callback(null, { version: "fixture" }));
   const end = vi.fn();
   const Client = vi.fn(function () {
-    return { on, command, end };
+    return { on, once, command, end };
   });
-  return { release, loading, on, command, end, Client };
+  return { release, loading, on, once, command, end, Client };
 });
 
 vi.mock("fb-watchman", async () => {
@@ -70,4 +71,19 @@ it("forwards subscription fields and omits unset optional arguments", async () =
   } finally {
     await client.end();
   }
+});
+
+it("closes a connection that finishes socket discovery after shutdown", async () => {
+  mock.release();
+  mock.once.mockClear();
+  mock.end.mockClear();
+  mock.command.mockImplementationOnce(() => {});
+  const client = createWatchmanClient();
+  await client.command(["clock", "/project"], vi.fn());
+  await client.end();
+  expect(mock.end).toHaveBeenCalledOnce();
+  const connect = mock.once.mock.calls.find(([event]) => event === "connect")?.[1];
+  expect(connect).toBeTypeOf("function");
+  connect();
+  expect(mock.end).toHaveBeenCalledTimes(2);
 });

@@ -54,6 +54,8 @@ When startup waits for initial builds, it tracks each queued target from the sta
 
 ## Daemon and build commands
 
+At startup, Poltergeist waits up to three seconds for Watchman’s initial clock so subscriptions can start with changes since that point. If the clock is unavailable, the subscription starts with a full scan.
+
 | Command | Purpose |
 | --- | --- |
 | `poltergeist haunt` | Start the project daemon in the background |
