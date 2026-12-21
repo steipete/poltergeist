@@ -1,343 +1,48 @@
 # Contributing to Poltergeist
 
-Thank you for your interest in contributing to Poltergeist! This guide covers both Node.js CLI and macOS app development.
+Use Node.js 24 or newer and pnpm 11. The package manager version is pinned in [package.json](package.json). Install [Watchman](https://facebook.github.io/watchman/docs/install) to exercise the daemon with real file changes.
 
-## 🚀 Getting Started
+## CLI development
 
-### Prerequisites
+Run these commands from the repository root. Build before running tests because the CLI integration tests execute the files in `dist/`.
 
-- **Node.js 24+** and **pnpm 11** for CLI development
-- **Xcode 27** with Command Line Tools for macOS app development (CI uses the Apple Silicon `xcode-27` runner)
-- **Watchman** installed (`brew install watchman`)
-- **SwiftLint** and **swift-format** for Swift code quality (`brew install swiftlint swift-format`)
-
-### Development Setup
-
-```bash
-# Clone the repository
-git clone https://github.com/steipete/poltergeist.git
-cd poltergeist
-
-# Install CLI dependencies
-pnpm install
-
-# Build CLI
+```sh
+pnpm install --frozen-lockfile
 pnpm run build
-
-# Verify setup
-pnpm test
-```
-
-For macOS app development:
-```bash
-# Navigate to macOS app
-cd apps/mac
-
-# Open in Xcode
-open Poltergeist.xcodeproj
-
-# Or build from command line
-xcodebuild -project Poltergeist.xcodeproj -scheme Poltergeist build
-```
-
-## 📝 Development Guidelines
-
-### Code Style & Quality
-
-We prioritize code quality and proper refactoring over speed. All contributions must meet these standards:
-
-#### Node.js/TypeScript Standards
-- **Type Safety First**: Use proper TypeScript types, never `any` or workarounds
-- **Modern JavaScript**: ES2022+ features, async/await over promises
-- **Functional Style**: Prefer immutable operations and pure functions
-- **Error Handling**: Comprehensive error handling with proper typing
-
-#### Swift Standards  
-- **Swift 6**: Strict concurrency checking enabled
-- **Modern Swift**: Use latest language features and best practices
-- **Memory Safety**: Proper `@MainActor` usage and concurrency annotations
-- **Architecture**: Clean separation of concerns with proper abstractions
-
-### Code Quality Checks
-
-Before submitting any PR, ensure all quality checks pass:
-
-#### CLI/Node.js Checks
-```bash
-pnpm run build         # TypeScript compilation
-pnpm test              # Test suite
-pnpm run lint          # Oxfmt formatting and Oxlint linting
-pnpm run typecheck     # Type validation
-pnpm run format:check  # Code formatting
-```
-
-#### macOS App Checks
-```bash
-cd apps/mac
-./scripts/lint.sh      # SwiftLint validation
-./scripts/format.sh    # swift-format fixes
-xcodebuild -project Poltergeist.xcodeproj -scheme Poltergeist build
-```
-
-### No Quick Fixes Policy
-
-We follow a **"No Quick Fixes"** policy:
-- ❌ No ignoring of linting errors or warnings
-- ❌ No `@ts-ignore` or similar workarounds
-- ❌ No `// swiftlint:disable` unless absolutely necessary
-- ❌ No band-aid solutions that don't address root causes
-- ✅ Proper refactoring and type-safe solutions
-- ✅ Clean code that removes unused imports and dead code
-- ✅ Quality over speed in implementation
-
-## 🏗️ Architecture Overview
-
-### CLI Architecture (Node.js/TypeScript)
-
-```
-src/
-├── cli.ts              # Command line interface entry point
-├── builders/           # Target-specific build implementations
-│   ├── base-builder.ts # Abstract base class for all builders
-│   ├── executable-builder.ts
-│   ├── app-bundle-builder.ts
-│   └── index.ts
-├── utils/              # Utility modules
-│   ├── filesystem.ts   # File system operations
-│   ├── process-manager.ts
-│   └── config-manager.ts
-├── poltergeist.ts      # Core application logic
-├── state.ts            # State management system
-├── build-queue.ts      # Smart build queue management
-├── priority-engine.ts  # Intelligent priority scoring
-└── watchman.ts         # Watchman file watching integration
-```
-
-Key principles:
-- **Builder Pattern**: Each target type has a dedicated builder
-- **State Management**: Unified state system with atomic operations
-- **Queue Management**: Intelligent build scheduling and deduplication
-- **Watchman Integration**: Efficient file watching with smart exclusions
-
-### macOS App Architecture (Swift)
-
-```
-Poltergeist/
-├── PoltergeistApp.swift       # App entry point
-├── Models/                    # Data models
-│   ├── Project.swift         # Project and target state models
-│   └── Preferences.swift     # User preferences
-├── Services/                  # Business logic services
-│   ├── ProjectMonitor.swift  # Core monitoring service
-│   ├── NotificationManager.swift
-│   ├── FileWatcher.swift
-│   └── IconLoader.swift
-├── Features/                  # UI components
-│   ├── StatusBarController.swift
-│   ├── StatusBarMenuView.swift
-│   └── SettingsView.swift
-└── Utils/                     # Utility extensions
-    ├── NSMenuItem+Extensions.swift
-    └── VisualEffectView.swift
-```
-
-Key principles:
-- **MVVM Architecture**: Clear separation of UI and business logic
-- **SwiftUI + AppKit**: Modern UI with legacy integration where needed
-- **Actor-based Concurrency**: Proper `@MainActor` usage for UI updates
-- **Service-Oriented**: Core functionality in dedicated service classes
-
-## 🔄 Development Workflow
-
-### 1. Branch Strategy
-- **main**: Production-ready code only
-- **feature/**: New features (`feature/smart-notifications`)
-- **fix/**: Bug fixes (`fix/build-queue-deadlock`)
-- **refactor/**: Code improvements (`refactor/state-management`)
-
-### 2. Commit Message Format
-```
-type: Brief description (50 chars max)
-
-Detailed explanation of what and why, not how.
-Reference issues: Fixes #123, Closes #456
-
-Breaking changes should be clearly noted.
-```
-
-Types: `feat`, `fix`, `refactor`, `test`, `docs`, `ci`, `chore`
-
-### 3. Pull Request Process
-
-1. **Create Feature Branch**
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
-
-2. **Make Changes**
-   - Follow code style guidelines
-   - Add/update tests for new functionality
-   - Update documentation as needed
-
-3. **Quality Checks**
-   ```bash
-   # CLI checks
-   pnpm run build && pnpm test --run && pnpm run lint && pnpm run typecheck
-   
-   # macOS app checks (if applicable)
-   cd apps/mac && ./scripts/lint.sh && ./scripts/format.sh
-   ```
-
-4. **Commit and Push**
-   ```bash
-   git add .
-   git commit -m "feat: Add intelligent build prioritization"
-   git push origin feature/your-feature-name
-   ```
-
-5. **Create Pull Request**
-   - Clear title and description
-   - Reference related issues
-   - Include testing instructions
-   - Screenshots for UI changes
-
-## 🧪 Testing Guidelines
-
-### CLI Testing
-- **Unit Tests**: Test individual functions and classes
-- **Integration Tests**: Test component interactions
-- **E2E Tests**: Test complete workflows
-- **Performance Tests**: Ensure scalability
-
-```bash
-# Run specific test files
-pnpm test --run priority-engine.test.ts
-
-# Run with coverage
+pnpm run lint
+pnpm run typecheck
+pnpm test --run
 pnpm run test:coverage
-
-# Watch mode for development
-pnpm test --watch
 ```
 
-### macOS App Testing
-- **Unit Tests**: Test business logic and models
-- **UI Tests**: Test user interface interactions
-- **Integration Tests**: Test CLI/app communication
+To work on the execution wrapper, rebuild after editing the source, then run the relevant tests.
 
-```bash
-cd apps/mac
-xcodebuild test -project Poltergeist.xcodeproj -scheme Poltergeist
+```sh
+pnpm run build
+pnpm exec vitest run test/polter-command.test.ts test/polter-fallback.test.ts
 ```
 
-### Test Requirements
-- **New Features**: Must include comprehensive tests
-- **Bug Fixes**: Must include regression tests
-- **Coverage**: Maintain >80% test coverage
-- **Performance**: No degradation in existing benchmarks
+Tests that depend on missing project configuration should use `createTempProject`. A runner can put its temporary directory inside the checkout, where config discovery would pick up the repository's own targets. For CLI tests, `runPolter` launches the built wrapper with a separate state directory and captures output until the process closes.
 
-## 📚 Documentation Standards
+## Where to make a change
 
-### Code Documentation
-- **TypeScript**: JSDoc comments for public APIs
-- **Swift**: Swift documentation comments for public interfaces
-- **README Updates**: Keep installation and usage instructions current
-- **Changelog**: Document all user-facing changes
+| Area | Source |
+| --- | --- |
+| CLI commands and options | `src/cli/`, `src/cli-shared/` |
+| Artifact freshness, execution and restart | `src/polter/` |
+| Target lifecycle and file watching | `src/core/`, `src/watchman.ts` |
+| Scheduling and prioritization | `src/build-queue.ts`, `src/priority-engine.ts` |
+| Target implementations | `src/builders/` |
+| Shared state and configuration | `src/state.ts`, `src/config.ts`, `src/types.ts` |
+| Terminal dashboard | `src/panel/` |
+| Menu bar app | `apps/mac/Poltergeist/` |
 
-### Documentation Requirements
-- **New Features**: Update README with usage examples
-- **API Changes**: Update API documentation
-- **Configuration**: Document new config options
-- **Breaking Changes**: Migration guides required
+For the menu bar app, use Xcode 27 and the [pinned Swift lint tools](apps/mac/README.md#code-quality-tools). CI builds both Mac architectures and runs the Swift tests on Apple Silicon. Keep Swift 6 concurrency checks enabled.
 
-## 🔍 Debugging & Troubleshooting
+## Pull requests
 
-### CLI Debugging
-```bash
-# Enable debug logging
-POLTERGEIST_LOG_LEVEL=debug poltergeist haunt
+Start a focused branch from `main`. Use a Conventional Commit subject, describe the behavior and include the commands you ran. For a bug fix, add a regression test that fails on the old code. Include before and after images for UI changes, using synthetic project data.
 
-# Verbose output
-poltergeist haunt --verbose
+Keep the public API, command output and state format compatible. Use strict types and fix the cause of lint or compiler errors. Update the [CLI guide](docs/cli.md) or [panel guide](docs/panel.md) for behavior changes. Maintainers add changelog entries when landing contributions.
 
-# Check state files
-ls -la /tmp/poltergeist/
-cat /tmp/poltergeist/your-project-hash-target.state
-```
-
-### macOS App Debugging
-```bash
-# Console logs
-log stream --predicate 'subsystem BEGINSWITH "com.poltergeist"'
-
-# Xcode debugging
-# Set breakpoints and use Xcode's debugger
-# Enable scheme debugging options for detailed output
-```
-
-### Common Issues & Solutions
-
-#### CLI Issues
-- **Watchman not found**: Install with `brew install watchman`
-- **Permission errors**: Check file permissions in `/tmp/poltergeist/`
-- **Build hangs**: Check for circular dependencies in build commands
-- **State corruption**: Clean state with `poltergeist clean`
-
-#### macOS App Issues
-- **SwiftLint failures**: Run `./scripts/lint.sh` to see specific violations
-- **Build errors**: Ensure Xcode Command Line Tools are installed
-- **Concurrency warnings**: Review `@MainActor` usage and async patterns
-
-## 🚀 CI/CD Integration
-
-Our CI/CD pipeline automatically validates all contributions:
-
-### Automated Checks
-- **Multi-platform testing**: Node.js 24 on Ubuntu, macOS, and Windows
-- **Swift 6 compilation**: Strict concurrency and type checking
-- **Code quality**: SwiftLint, swift-format, Oxfmt, Oxlint, TypeScript validation
-- **Test coverage**: Comprehensive coverage reporting
-- **Security scanning**: Dependency vulnerability checks
-
-### Release Process
-- **Automated releases**: Tagged releases trigger dual-platform builds
-- **CLI packaging**: npm package with proper semver
-- **macOS app distribution**: Signed DMG and ZIP artifacts
-- **Release notes**: Auto-generated from commit history
-
-## 💡 Contribution Ideas
-
-### CLI Enhancements
-- **New Build Targets**: Support for additional languages/frameworks
-- **Performance Optimizations**: Faster file watching and build detection
-- **Configuration Improvements**: Enhanced project detection and setup
-- **Integration Features**: IDE plugins, shell completions
-
-### macOS App Features
-- **Enhanced UI**: Better build progress visualization
-- **System Integration**: Touch Bar support, widgets
-- **Notification Improvements**: Rich notifications with actions
-- **Performance Monitoring**: Build analytics and insights
-
-### Cross-Platform Features
-- **State Synchronization**: Better CLI/app integration
-- **Remote Monitoring**: Network-based project monitoring
-- **Plugin System**: Extensible architecture for custom builders
-- **Configuration Management**: Shared configuration between CLI and app
-
-## 📧 Getting Help
-
-- **Issues**: [GitHub Issues](https://github.com/steipete/poltergeist/issues) for bugs and feature requests
-- **Discussions**: [GitHub Discussions](https://github.com/steipete/poltergeist/discussions) for questions and ideas
-- **Code Review**: All PRs receive thorough review and feedback
-
-## 🏆 Recognition
-
-Contributors are recognized in:
-- **Changelog**: All contributions documented
-- **README**: Major contributors listed
-- **Release Notes**: Contribution highlights in releases
-
----
-
-Thank you for contributing to Poltergeist! Your efforts help make development workflows more efficient for developers worldwide. 🚀
+For release preparation and artifact verification, see the [release checklist](docs/release.md).
