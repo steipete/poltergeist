@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Prevent CLI commands from truncating project files named `debug`, `info`, `warn`, or `error`. Bun console loggers now honor individual log levels and accept messages immediately.
+
 - Show the current pause flag in the terminal panel so pressing `r` resumes builds after `p` even when the daemon runs separately.
 - Wait for every queued startup build even when targets finish immediately, report early failures, and deliver build notifications once.
 - Run non-executable `.cjs` scripts through Node when `polter` falls back to a local file without a configured target.

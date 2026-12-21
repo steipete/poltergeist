@@ -33,8 +33,6 @@ vi.mock("../../src/panel/run-panel.js", () => ({
   runStatusPanel: (...args: any[]) => runStatusPanelMock(...args),
 }));
 
-vi.mock("../../src/logger.js", () => ({ createLogger: () => ({ info: vi.fn(), error: vi.fn() }) }));
-
 import { registerStatusCommands } from "../../src/cli/commands/status.js";
 
 describe("status panel command (smoke)", () => {

@@ -17,15 +17,6 @@ vi.mock("../src/state.js", () => ({
   })),
 }));
 
-vi.mock("../src/logger.js", () => ({
-  createLogger: vi.fn().mockReturnValue({
-    info: vi.fn(),
-    error: vi.fn(),
-    warn: vi.fn(),
-    debug: vi.fn(),
-  }),
-}));
-
 describe("Polter Stuck Build Detection", () => {
   let testDir: string;
   let projectRoot: string;

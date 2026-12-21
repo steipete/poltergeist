@@ -3,7 +3,7 @@ import type { Command } from "commander";
 import { appendFileSync } from "fs";
 import path from "path";
 import { createPoltergeist } from "../../factories.js";
-import { createLogger } from "../../logger.js";
+import { createLogger, SimpleLogger } from "../../logger.js";
 import type { Target } from "../../types.js";
 import { ConfigurationManager } from "../../utils/config-manager.js";
 import { FileSystemUtils } from "../../utils/filesystem.js";
@@ -179,7 +179,7 @@ export const registerDaemonCommands = (program: Command): void => {
     .description("Stop Poltergeist daemon")
     .action(async (options) => {
       const { config, projectRoot } = await loadConfigOrExit(options.config);
-      const logger = createLogger(config.logging?.level || "info");
+      const logger = new SimpleLogger(undefined, config.logging?.level || "info");
       const isTestMode = process.env.POLTERGEIST_TEST_MODE === "true";
       if (isTestMode) {
         const pretendRunning = process.env.POLTERGEIST_TEST_DAEMON_RUNNING === "true";
@@ -228,7 +228,7 @@ export const registerDaemonCommands = (program: Command): void => {
       console.log(chalk.gray(poltergeistMessage("info", "Restarting...")));
 
       const { config, projectRoot, configPath } = await loadConfigOrExit(options.config);
-      const logger = createLogger(config.logging?.level || "info");
+      const logger = new SimpleLogger(undefined, config.logging?.level || "info");
 
       try {
         const { DaemonManager } = await import("../../daemon/daemon-manager.js");
@@ -304,7 +304,10 @@ export const registerDaemonCommands = (program: Command): void => {
     .option("--json", "Output result as JSON")
     .action(async (targetName, options) => {
       const { config, projectRoot } = await loadConfigOrExit(options.config);
-      const logger = createLogger(options.verbose ? "debug" : config.logging?.level || "info");
+      const logger = new SimpleLogger(
+        undefined,
+        options.verbose ? "debug" : config.logging?.level || "info",
+      );
 
       try {
         let targetToBuild: Target | undefined;

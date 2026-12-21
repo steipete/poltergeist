@@ -24,8 +24,6 @@ vi.mock("../../src/cli/shared.js", () => ({
   },
 }));
 
-vi.mock("../../src/logger.js", () => ({ createLogger: () => ({ info: vi.fn(), error: vi.fn() }) }));
-
 vi.mock("../../src/factories.js", () => ({
   createPoltergeist: () => ({
     getStatus: vi.fn(async () => {

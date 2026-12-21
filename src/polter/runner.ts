@@ -192,8 +192,8 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
       case "failed": {
         try {
           const { StateManager } = await import("../state.js");
-          const { createLogger } = await import("../logger.js");
-          const logger = createLogger("error");
+          const { SimpleLogger } = await import("../logger.js");
+          const logger = new SimpleLogger(undefined, "error");
           const stateManager = new StateManager(projectRoot, logger);
 
           if (await stateManager.isLocked(targetName)) {
@@ -233,10 +233,10 @@ export async function runWrapper(targetName: string, args: string[], options: Pa
 
             try {
               const { createBuilder } = await import("../builders/index.js");
-              const { createLogger } = await import("../logger.js");
+              const { SimpleLogger } = await import("../logger.js");
               const { StateManager } = await import("../state.js");
 
-              const logger = createLogger("info");
+              const logger = new SimpleLogger();
               const stateManager = new StateManager(projectRoot, logger);
               const builder = createBuilder(target, projectRoot, logger, stateManager);
 
