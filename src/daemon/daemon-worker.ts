@@ -4,19 +4,13 @@ import { createPoltergeist } from "../factories.js";
 import { createLogger } from "../logger.js";
 import type { PoltergeistConfig } from "../types.js";
 
-interface DaemonArgs {
+import type { DaemonOptions } from "./daemon-manager.js";
+
+interface DaemonArgs extends DaemonOptions {
   config: PoltergeistConfig;
-  projectRoot: string;
-  configPath?: string;
-  target?: string;
-  verbose?: boolean;
-  logLevel?: string;
   logFile: string;
 }
 
-/**
- * Main daemon worker function
- */
 export async function runDaemon(args: DaemonArgs): Promise<void> {
   const { config, projectRoot, configPath, target, verbose, logLevel, logFile } = args;
 
@@ -32,7 +26,6 @@ export async function runDaemon(args: DaemonArgs): Promise<void> {
     );
   }
 
-  // Create file-based logger using the standard logger factory
   // Priority: logLevel flag > verbose flag > config > default
   const effectiveLogLevel = logLevel || (verbose ? "debug" : config.logging?.level || "info");
   // Pass target name if running a specific target, otherwise undefined for multi-target daemon
@@ -41,10 +34,8 @@ export async function runDaemon(args: DaemonArgs): Promise<void> {
   try {
     logger.info("Daemon starting", { projectRoot, target });
 
-    // Create Poltergeist instance with file logger
     const poltergeist = createPoltergeist(config, projectRoot, logger, configPath);
 
-    // Handle shutdown signals
     const shutdown = async (signal: string) => {
       logger.info(`Received ${signal}, shutting down gracefully...`);
       try {
@@ -60,7 +51,6 @@ export async function runDaemon(args: DaemonArgs): Promise<void> {
     process.on("SIGTERM", () => shutdown("SIGTERM"));
     process.on("SIGINT", () => shutdown("SIGINT"));
 
-    // Start Poltergeist
     logger.info("Starting Poltergeist...");
 
     let readyNotified = false;
@@ -88,14 +78,9 @@ export async function runDaemon(args: DaemonArgs): Promise<void> {
     await poltergeist.start(target, { waitForInitialBuilds: false });
     logger.info("Daemon started successfully (initial builds running in background)");
 
-    // Keep the daemon process alive indefinitely; shutdown signals will call process.exit
-    const keepAlive = setInterval(() => {}, 60_000);
+    // Shutdown handlers exit the process. Keep it alive even when there are no targets.
+    setInterval(() => {}, 60_000);
     await new Promise<void>(() => {});
-    clearInterval(keepAlive);
-
-    // Keep the process alive
-    // The event loop will keep running due to Watchman subscriptions
-    // and the heartbeat interval
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     const errorStack = error instanceof Error ? error.stack : undefined;
@@ -104,7 +89,6 @@ export async function runDaemon(args: DaemonArgs): Promise<void> {
       logger.error("Stack trace:", errorStack);
     }
 
-    // Notify parent process of failure
     if (process.send) {
       process.send({ type: "error", error: errorMessage });
     }
@@ -114,31 +98,13 @@ export async function runDaemon(args: DaemonArgs): Promise<void> {
 }
 
 // Only run directly if this is the main module (not imported)
-// This prevents the code from running when imported by CLI
-// For Bun compiled binaries, we need to explicitly check for daemon mode flags
 if (
-  // Check if we're running as daemon-worker.js or daemon-worker.ts directly
   process.argv[1]?.endsWith("daemon-worker.js") ||
   process.argv[1]?.endsWith("daemon-worker.ts") ||
-  // Or if we have the --daemon-worker flag (for compiled binaries)
   process.argv.includes("--daemon-worker")
 ) {
-  // Parse arguments and run daemon
-  if (process.argv.length < 3 && !process.argv.includes("--daemon-worker")) {
-    console.error("Daemon worker requires arguments");
-    process.exit(1);
-  }
-
-  // Find the args - either after --daemon-worker or as argv[2]
-  const argsIndex = process.argv.indexOf("--daemon-worker");
-  let argsString: string | undefined;
-
-  if (argsIndex !== -1 && process.argv[argsIndex + 1]) {
-    argsString = process.argv[argsIndex + 1];
-  } else if (process.argv[2]) {
-    argsString = process.argv[2];
-  }
-
+  const flag = process.argv.indexOf("--daemon-worker");
+  const argsString = (flag !== -1 && process.argv[flag + 1]) || process.argv[2];
   if (!argsString) {
     console.error("Daemon worker requires arguments");
     process.exit(1);

@@ -1,14 +1,32 @@
-// Bun-specific daemon spawning logic
+import type { Logger } from "../logger.js";
+
+interface BunRuntime {
+  file(path: string): unknown;
+  spawn(
+    argv: string[],
+    options: {
+      cwd: string;
+      env: NodeJS.ProcessEnv;
+      stdio: unknown[];
+      ipc(message: { type: "started" | "error"; pid?: number; error?: string }): void;
+    },
+  ): { pid: number; unref(): void };
+}
+
+export function bunRuntime(): BunRuntime | undefined {
+  return (globalThis as { Bun?: BunRuntime }).Bun;
+}
+
 export async function spawnBunDaemon(
   execPath: string,
   argsFile: string,
   projectRoot: string,
   logFile: string | undefined,
-  logger: any,
+  logger: Logger,
 ): Promise<number> {
-  const BunRuntime = (globalThis as any).Bun;
+  const runtime = bunRuntime();
+  if (!runtime) throw new Error("Bun is unavailable");
 
-  // Create a promise to wait for daemon startup
   let daemonStarted = false;
 
   return new Promise((resolve, reject) => {
@@ -19,17 +37,15 @@ export async function spawnBunDaemon(
     }, 10000);
 
     try {
-      // Use Bun.spawn with IPC
-      const proc = BunRuntime.spawn([execPath, "--daemon-mode", argsFile], {
+      const proc = runtime.spawn([execPath, "--daemon-mode", argsFile], {
         cwd: projectRoot,
         env: process.env,
         stdio: [
           "ignore",
-          logFile ? BunRuntime.file(logFile) : "pipe",
-          logFile ? BunRuntime.file(logFile) : "pipe",
+          logFile ? runtime.file(logFile) : "pipe",
+          logFile ? runtime.file(logFile) : "pipe",
         ],
-        ipc: (message: any) => {
-          // Handle IPC messages from daemon
+        ipc: (message) => {
           logger.debug("Received IPC message from daemon:", message);
           if (message.type === "started" && message.pid) {
             daemonStarted = true;
@@ -49,12 +65,11 @@ export async function spawnBunDaemon(
         return;
       }
 
-      // Detach from parent
       proc.unref();
 
-      // Fallback: resolve if process is confirmed running after a short delay
+      // Older Bun builds can return a PID without delivering a startup message.
       setTimeout(() => {
-        if (!daemonStarted && pid) {
+        if (!daemonStarted) {
           daemonStarted = true;
           clearTimeout(timeoutId);
           resolve(pid);
