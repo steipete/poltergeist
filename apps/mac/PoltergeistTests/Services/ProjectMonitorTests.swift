@@ -45,6 +45,32 @@ final class ProjectMonitorTests {
             to: directory.appendingPathComponent(file), atomically: true, encoding: .utf8)
     }
 
+    @Test("A failing CLI test target has no application metadata")
+    func failedTests() throws {
+        let json = """
+            {
+                "version":"1.0","projectPath":"/work/sample","projectName":"sample",
+                "target":"suite","targetType":"test","configPath":"/work/sample/.poltergeist.json",
+                "process":{"pid":42,"isActive":true,"hostname":"example",
+                    "startTime":"2025-01-01T10:00:00.000Z","lastHeartbeat":"2025-01-01T10:05:00.000Z"},
+                "lastBuild":{"status":"failure","timestamp":"2025-01-01T10:04:00.000Z",
+                    "errorSummary":"test failed","duration":1100,"buildTime":1.1}
+            }
+            """
+        let file = directory.appendingPathComponent("sample-70918271-suite.state")
+        try json.write(to: file, atomically: true, encoding: .utf8)
+        monitor.scanForProjects()
+        let project = try #require(monitor.projects.first)
+        let build = try #require(project.targets["suite"]?.lastBuild)
+        #expect(project.overallStatus == .failed)
+        #expect(build.status == "failed")
+        #expect(build.errorSummary == "test failed")
+        #expect(build.buildTime == 1.1)
+        let record = try JSONDecoder().decode(PoltergeistState.self, from: Data(json.utf8))
+        #expect(record.appInfo == nil)
+        #expect(record.lastBuild?.status == "failure")
+    }
+
     @Test("One scan groups hyphenated targets and ignores bad files")
     func scan() throws {
         try write("my-project-a1b2c3d4-main-app.state", target: "main-app")

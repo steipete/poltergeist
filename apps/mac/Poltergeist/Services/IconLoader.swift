@@ -19,7 +19,7 @@ final class IconLoader {
         }
 
         // 1. First try the configured icon path
-        if let iconPath = state.appInfo.iconPath {
+        if let iconPath = state.appInfo?.iconPath {
             let fullPath = URL(fileURLWithPath: projectPath)
                 .appendingPathComponent(iconPath)
 
@@ -32,7 +32,7 @@ final class IconLoader {
 
         // 2. For Mac apps, try extracting from built app
         if state.target == "macApp",
-            let outputPath = state.appInfo.outputPath,
+            let outputPath = state.appInfo?.outputPath,
             let bundle = Bundle(path: outputPath)
         {
             if let iconFile = bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String {

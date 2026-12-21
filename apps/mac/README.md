@@ -4,7 +4,9 @@ The menu bar app shows active projects, recent builds, errors and build times. I
 
 ## State discovery
 
-The monitor reads files named `{projectName}-{projectHash}-{target}.state`. Each contains the process ID, heartbeat and most recent build result. If projects are missing, compare the directory shown in Settings with the CLI state directory. The CLI defaults to `/tmp/poltergeist` on macOS. Set `POLTERGEIST_STATE_DIR` in both processes to use a custom location.
+The monitor reads files named `{projectName}-{projectHash}-{target}.state`. Each contains the process ID, heartbeat and most recent build result. Targets without application metadata, including test suites, can appear here too. The monitor accepts both `failure` and `failed` and shows either as a failed build.
+
+The CLI defaults to `/tmp/poltergeist` on macOS. The monitor defaults to a `poltergeist` folder in its own temporary directory. If projects are missing, check the state directory shown in Settings. Set `POLTERGEIST_STATE_DIR` for the CLI to the same location before starting the daemon. To override both locations, give both processes the same private directory that the sandboxed app can access.
 
 ## Development
 

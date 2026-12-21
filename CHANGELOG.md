@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Show failed CLI builds and targets without application metadata correctly in the macOS monitor.
 - Deliver concurrent startup notifications, preserve the first build process error, and prevent false passes in the panel for failed Swift, Jest and Vitest scripts.
 - Keep every requested CMake source directory under watch when paths vary in more than one segment or contain punctuation.
 - Prevent CLI commands from truncating project files named `debug`, `info`, `warn`, or `error`. Bun console loggers now honor individual log levels and accept messages immediately.

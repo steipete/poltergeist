@@ -185,7 +185,7 @@ final class ProjectMonitor {
                 }
 
                 return BuildInfo(
-                    status: build.status,
+                    status: build.monitorStatus,
                     timestamp: buildTimestamp ?? Date(),
                     errorSummary: build.errorSummary?.isEmpty == true ? nil : build.errorSummary,
                     buildTime: build.buildTime,
