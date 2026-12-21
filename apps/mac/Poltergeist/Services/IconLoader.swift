@@ -1,16 +1,9 @@
-//
-//  IconLoader.swift
-//  Poltergeist
-//
-//  Created by Poltergeist on 2025.
-//
-
 import AppKit
 import Foundation
 import os.log
 
 @MainActor
-final class IconLoader: @unchecked Sendable {
+final class IconLoader {
     static let shared = IconLoader()
     private let logger = Logger(subsystem: "com.poltergeist.monitor", category: "IconLoader")
     private var iconCache: [String: NSImage] = [:]
@@ -82,10 +75,5 @@ final class IconLoader: @unchecked Sendable {
 
     func clearCache() {
         iconCache.removeAll()
-    }
-
-    func removeFromCache(projectPath: String, target: String) {
-        let cacheKey = "\(projectPath)-\(target)"
-        iconCache.removeValue(forKey: cacheKey)
     }
 }
