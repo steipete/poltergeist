@@ -2,24 +2,24 @@
 
 ## [Unreleased]
 
-- Wait for Watchman’s initial clock before subscribing so startup does not accidentally request a full scan or reuse a late response.
-- Show failed CLI builds and targets without application metadata correctly in the macOS monitor.
-- Deliver concurrent startup notifications, preserve the first build process error, and prevent false passes in the panel for failed Swift, Jest and Vitest scripts.
-- Keep every requested CMake source directory under watch when paths vary in more than one segment or contain punctuation.
-- Prevent CLI commands from truncating project files named `debug`, `info`, `warn`, or `error`. Bun console loggers now honor individual log levels and accept messages immediately.
+## [2.1.15] - 2026-12-21
 
-- Show the current pause flag in the terminal panel so pressing `r` resumes builds after `p` even when the daemon runs separately.
+**Highlights:** CLI logging now preserves project files named `debug`, `info`, `warn`, or `error`. This release also fixes missed build failures and patches security issues in semver, minimatch, and cross-spawn.
+
+- Prevent CLI commands from truncating project files named `debug`, `info`, `warn`, or `error`. Bun console loggers now honor individual log levels and accept messages immediately.
+- Wait for Watchman’s initial clock before subscribing so startup does not accidentally request a full scan or reuse a late response.
 - Wait for every queued startup build even when targets finish immediately, report early failures, and deliver build notifications once.
+- Deliver concurrent startup notifications, preserve the first build process error, and prevent false passes in the panel for failed Swift, Jest and Vitest scripts.
+- Show failed CLI builds and targets without application metadata correctly in the macOS monitor.
+- Show the current pause flag in the terminal panel so pressing `r` resumes builds after `p` even when the daemon runs separately.
+- Report timed-out panel status and summary scripts as failures; handle launch and output-buffer errors without hiding failures. Thanks @SebTardif!
+- Keep every requested CMake source directory under watch when paths vary in more than one segment or contain punctuation.
 - Run non-executable `.cjs` scripts through Node when `polter` falls back to a local file without a configured target.
 - Update semver to 7.8.6 for GHSA-rfgr-cjwv-66j6, refresh file matching and terminal rendering dependencies, and remove an unused atomic-write dependency. Thanks @dependabot!
-- Report timed-out panel status and summary scripts as failures; handle launch and output-buffer errors without hiding failures. Thanks @SebTardif!
 - Patch minimatch cache poisoning and refresh glob, terminal UI, regex, and Vite dependencies while preserving Node.js 24 support. Thanks @dependabot!
-
 - Pin development-tool subprocess spawning to patched cross-spawn 7.1.2, fixing Windows batch-command and argument injection vulnerabilities.
-
-- Refresh terminal UI, logging, Vite, Node.js types, PostCSS, lint/format tooling, and setup-go while retaining Node.js 24 and the existing security fixes. Thanks @dependabot!
-
 - Update glob and override TypeDoc’s minimatch to include denial-of-service fixes; refresh terminal UI, command parsing, regex, PostCSS, lint/format and test tooling while preserving Node.js 24 and TypeScript 6 compatibility. Thanks @dependabot!
+- Refresh terminal UI, logging, Vite, Node.js types, PostCSS, lint/format tooling, and setup-go while retaining Node.js 24 and the existing security fixes. Thanks @dependabot!
 - Build the Go example with patched Go 1.27.4 while preserving its Go 1.22 language minimum.
 
 ## [2.1.14] - 2026-11-15
