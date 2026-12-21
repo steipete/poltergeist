@@ -1,7 +1,3 @@
-/**
- * CLI output formatter for consistent help displays across Poltergeist tools
- */
-
 import chalk from "chalk";
 
 export interface CommandInfo {
@@ -26,100 +22,50 @@ export interface ExampleInfo {
   description?: string;
 }
 
-/**
- * Format the main header with ghost emoji and colored title
- */
 export function header(title: string, tagline: string): string {
   return `👻 ${chalk.cyan(`${title} - ${tagline}`)}`;
 }
 
-/**
- * Format a section title (e.g., USAGE, COMMANDS, OPTIONS)
- */
 export function sectionTitle(title: string): string {
   return chalk.yellow(title.toUpperCase());
 }
 
-/**
- * Format the usage section
- */
 export function usage(programName: string, usageText: string): string {
   const lines = [sectionTitle("Usage"), `  $ ${programName} ${usageText}`];
   return lines.join("\n");
 }
 
-/**
- * Format a single command with optional aliases
- */
-export function formatCommand(cmd: CommandInfo, padTo: number = 25): string {
+function commandLabel(cmd: CommandInfo): string {
   const names = cmd.aliases ? `${cmd.name}, ${cmd.aliases.join(", ")}` : cmd.name;
-  const fullName = cmd.args ? `${names} ${cmd.args}` : names;
-  return `  ${fullName.padEnd(padTo)} ${chalk.gray(cmd.description)}`;
+  return cmd.args ? `${names} ${cmd.args}` : names;
 }
 
-/**
- * Format grouped commands
- */
+export function formatCommand(cmd: CommandInfo, padTo = 25): string {
+  return `  ${commandLabel(cmd).padEnd(padTo)} ${chalk.gray(cmd.description)}`;
+}
+
+function commandLines(list: CommandInfo[]): string[] {
+  const longest = Math.max(...list.map((cmd) => commandLabel(cmd).length));
+  const width = Math.min(longest + 2, 30);
+  return list.map((cmd) => formatCommand(cmd, width));
+}
+
 export function commandGroups(groups: CommandGroup[]): string {
-  const lines: string[] = [sectionTitle("Commands")];
-
+  const lines = [sectionTitle("Commands")];
   for (const group of groups) {
-    if (group.title) {
-      lines.push(`  ${chalk.white(group.title)}`);
-    }
-
-    // Calculate max width for alignment
-    const maxWidth = Math.max(
-      ...group.commands.map((cmd) => {
-        const names = cmd.aliases ? `${cmd.name}, ${cmd.aliases.join(", ")}` : cmd.name;
-        const fullName = cmd.args ? `${names} ${cmd.args}` : names;
-        return fullName.length;
-      }),
-    );
-
-    const padTo = Math.min(maxWidth + 2, 30);
-
-    for (const cmd of group.commands) {
-      lines.push(formatCommand(cmd, padTo));
-    }
-
-    lines.push(""); // Empty line after each group
+    if (group.title) lines.push(`  ${chalk.white(group.title)}`);
+    lines.push(...commandLines(group.commands), "");
   }
-
   return lines.join("\n").trimEnd();
 }
 
-/**
- * Format simple command list (no groups)
- */
 export function commands(commandList: CommandInfo[]): string {
-  const lines: string[] = [sectionTitle("Commands")];
-
-  // Calculate max width for alignment
-  const maxWidth = Math.max(
-    ...commandList.map((cmd) => {
-      const names = cmd.aliases ? `${cmd.name}, ${cmd.aliases.join(", ")}` : cmd.name;
-      const fullName = cmd.args ? `${names} ${cmd.args}` : names;
-      return fullName.length;
-    }),
-  );
-
-  const padTo = Math.min(maxWidth + 2, 30);
-
-  for (const cmd of commandList) {
-    lines.push(formatCommand(cmd, padTo));
-  }
-
-  return lines.join("\n");
+  return [sectionTitle("Commands"), ...commandLines(commandList)].join("\n");
 }
 
-/**
- * Format options section
- */
 export function options(optionList: OptionInfo[]): string {
   const lines: string[] = [sectionTitle("Options")];
 
-  // Calculate max width for alignment
   const maxWidth = Math.max(...optionList.map((opt) => opt.flags.length));
   const padTo = Math.min(maxWidth + 2, 30);
 
@@ -130,9 +76,6 @@ export function options(optionList: OptionInfo[]): string {
   return lines.join("\n");
 }
 
-/**
- * Format examples section
- */
 export function examples(programName: string, exampleList: ExampleInfo[]): string {
   const lines: string[] = [sectionTitle("Examples")];
 
@@ -146,9 +89,6 @@ export function examples(programName: string, exampleList: ExampleInfo[]): strin
   return lines.join("\n");
 }
 
-/**
- * Format a complete help display
- */
 export function formatHelp(config: {
   title: string;
   tagline: string;
@@ -160,105 +100,13 @@ export function formatHelp(config: {
   examples?: ExampleInfo[];
   additionalSections?: { title: string; content: string }[];
 }): string {
-  const sections: string[] = [];
-
-  // Header
-  sections.push(header(config.title, config.tagline));
-  sections.push(""); // blank line
-
-  // Usage
-  sections.push(usage(config.programName, config.usage));
-  sections.push("");
-
-  // Commands (either grouped or simple)
-  if (config.commandGroups && config.commandGroups.length > 0) {
-    sections.push(commandGroups(config.commandGroups));
-    sections.push("");
-  } else if (config.commands && config.commands.length > 0) {
-    sections.push(commands(config.commands));
-    sections.push("");
+  const sections = [header(config.title, config.tagline), usage(config.programName, config.usage)];
+  if (config.commandGroups?.length) sections.push(commandGroups(config.commandGroups));
+  else if (config.commands?.length) sections.push(commands(config.commands));
+  for (const section of config.additionalSections ?? []) {
+    sections.push(`${sectionTitle(section.title)}\n${section.content}`);
   }
-
-  // Additional sections (like Available Targets for polter)
-  if (config.additionalSections) {
-    for (const section of config.additionalSections) {
-      sections.push(sectionTitle(section.title));
-      sections.push(section.content);
-      sections.push("");
-    }
-  }
-
-  // Options
   sections.push(options(config.options));
-
-  // Examples
-  if (config.examples && config.examples.length > 0) {
-    sections.push("");
-    sections.push(examples(config.programName, config.examples));
-  }
-
-  return sections.join("\n");
+  if (config.examples?.length) sections.push(examples(config.programName, config.examples));
+  return sections.join("\n\n");
 }
-
-/**
- * Format a target item with status for polter
- */
-export function formatTarget(
-  name: string,
-  status: "success" | "building" | "failed" | "not-running" | "unknown",
-  outputPath?: string,
-): string {
-  let statusIcon = "";
-  let statusText = "";
-
-  switch (status) {
-    case "success":
-      statusIcon = chalk.green("✓");
-      statusText = chalk.gray(" (ready)");
-      break;
-    case "building":
-      statusIcon = chalk.yellow("⟳");
-      statusText = chalk.yellow(" (building...)");
-      break;
-    case "failed":
-      statusIcon = chalk.red("✗");
-      statusText = chalk.red(" (failed)");
-      break;
-    case "not-running":
-      statusIcon = chalk.gray("○");
-      statusText = chalk.gray(" (poltergeist not running)");
-      break;
-    default:
-      statusIcon = chalk.gray("?");
-      statusText = chalk.gray(" (unknown)");
-  }
-
-  const lines = [`  ${statusIcon} ${chalk.bold(name)}${statusText}`];
-  if (outputPath) {
-    lines.push(chalk.gray(`    Output: ${outputPath}`));
-  }
-
-  return lines.join("\n");
-}
-
-/**
- * Format footer note
- */
-export function footer(message: string): string {
-  return chalk.gray(message);
-}
-
-// For backward compatibility, export as namespace
-export const CLIFormatter = {
-  header,
-  sectionTitle,
-  usage,
-  formatCommand,
-  commandGroups,
-  commands,
-  options,
-  examples,
-  formatHelp,
-  formatTarget,
-  footer,
-};

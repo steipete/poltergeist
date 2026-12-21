@@ -11,9 +11,8 @@ const warnOldFlag = (flag: string, newFlag: string): never => {
 };
 
 export const configureDeprecatedFlags = (program: Command): void => {
-  program.option("--cli", "(deprecated) Use --target <name> instead");
-  program.option("--mac", "(deprecated) Use --target <name> instead");
-
-  program.on("option:cli", () => warnOldFlag("--cli", "--target <name>"));
-  program.on("option:mac", () => warnOldFlag("--mac", "--target <name>"));
+  for (const name of ["cli", "mac"]) {
+    program.option(`--${name}`, "(deprecated) Use --target <name> instead");
+    program.on(`option:${name}`, () => warnOldFlag(`--${name}`, "--target <name>"));
+  }
 };

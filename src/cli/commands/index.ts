@@ -1,8 +1,14 @@
 import type { Command } from "commander";
-import { COMMAND_DESCRIPTORS } from "./registry.js";
+import { registerDaemonCommands } from "./daemon.js";
+import { registerPolterCommand } from "./polter.js";
+import { registerProjectCommands } from "./project.js";
+import { registerStatusCommands } from "./status.js";
+import { registerVersionCommand } from "./version.js";
 
-export const registerCliCommands = (program: Command): void => {
-  for (const { register } of COMMAND_DESCRIPTORS) {
-    register(program);
-  }
-};
+export function registerCliCommands(program: Command): void {
+  registerDaemonCommands(program);
+  registerStatusCommands(program);
+  registerProjectCommands(program);
+  registerPolterCommand(program);
+  registerVersionCommand(program);
+}

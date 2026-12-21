@@ -11,9 +11,7 @@ import {
   usage,
 } from "../../src/utils/cli-formatter.js";
 
-const ESC = String.fromCharCode(27);
-const ANSI_REGEX = new RegExp(`${ESC}\\[[0-9;]*m`, "g");
-const stripAnsi = (value: string) => value.replace(ANSI_REGEX, "");
+import { stripAnsi } from "../../src/utils/ansi.js";
 
 describe("cli formatter", () => {
   it("formats headers, sections and usage", () => {

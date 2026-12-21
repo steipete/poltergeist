@@ -27,13 +27,6 @@ export const resolveLogPath = (input: ResolveLogPathOptions): ResolvedLogPath =>
   const { config, projectRoot } = input;
   let target = input.targetName;
 
-  const res: ResolvedLogPath = {
-    logFile: undefined,
-    target,
-    usedFallback: false,
-    channel,
-  };
-
   if (!target) {
     const enabledTargets = config.targets.filter((t) => t.enabled !== false);
     if (enabledTargets.length === 1) {
@@ -48,8 +41,8 @@ export const resolveLogPath = (input: ResolveLogPathOptions): ResolvedLogPath =>
 
   const resolveConfigLogPath = (): string | undefined => {
     if (!targetConfig) return undefined;
-    if ("logPath" in targetConfig && typeof (targetConfig as any).logPath === "string") {
-      return (targetConfig as any).logPath as string;
+    if ("logPath" in targetConfig && typeof targetConfig.logPath === "string") {
+      return targetConfig.logPath;
     }
     if ("outputPath" in targetConfig && targetConfig.outputPath)
       return `${targetConfig.outputPath}.log`;
@@ -104,15 +97,11 @@ export const resolveLogPath = (input: ResolveLogPathOptions): ResolvedLogPath =>
   );
   candidateLogFiles.push(path.join(projectRoot, ".poltergeist.log"));
 
-  const uniqueCandidates = candidateLogFiles
-    .filter((filePath): filePath is string => typeof filePath === "string" && filePath.length > 0)
-    .filter((filePath, index, self) => self.indexOf(filePath) === index);
-
-  const found = uniqueCandidates.find((file) => existsSync(file));
-
-  res.logFile = found;
-  res.target = target;
-  res.usedFallback = Boolean(found && target && found !== targetLogPath);
-
-  return res;
+  const logFile = [...new Set(candidateLogFiles)].find((file) => file && existsSync(file));
+  return {
+    logFile,
+    target,
+    usedFallback: Boolean(logFile && target && logFile !== targetLogPath),
+    channel,
+  };
 };

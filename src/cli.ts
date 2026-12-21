@@ -59,24 +59,14 @@ if (process.argv.includes("--daemon-mode")) {
     exitWithError("Missing daemon arguments");
   }
 } else {
-  const invocationPath = process.argv[1] || "";
-  const invocationName = process.argv0 || "";
-  const isPolterInvocation =
-    invocationPath.endsWith("/polter") ||
-    invocationPath.endsWith("\\polter") ||
-    invocationPath === "polter" ||
-    invocationName.endsWith("/polter") ||
-    invocationName.endsWith("\\polter") ||
-    invocationName === "polter";
+  const isPolterInvocation = [process.argv[1], process.argv0].some(
+    (name) => name && /(?:^|[\\/])polter$/.test(name),
+  );
 
   if (isPolterInvocation) {
-    import("./polter.js")
-      .then(() => {
-        // handled by polter module
-      })
-      .catch((err) => {
-        exitWithError(`Failed to load polter: ${err}`);
-      });
+    import("./polter.js").catch((err) => {
+      exitWithError(`Failed to load polter: ${err}`);
+    });
   } else {
     const isDirectRun = isMainModule();
     const isWrapperRun =

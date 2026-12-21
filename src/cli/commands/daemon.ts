@@ -9,7 +9,6 @@ import { ConfigurationManager } from "../../utils/config-manager.js";
 import { FileSystemUtils } from "../../utils/filesystem.js";
 import { ghost, poltergeistMessage } from "../../utils/ghost.js";
 import { validateTarget } from "../../utils/target-validator.js";
-import { createBuilderForTarget, instantiateStateManager, loadDaemonManager } from "../loaders.js";
 import { applyConfigOption, applyLogLevelOptions, applyTargetOption } from "../options.js";
 import { exitWithError, loadConfigOrExit } from "../shared.js";
 import { printBuildLockHints } from "../status-formatters.js";
@@ -98,7 +97,7 @@ export const registerDaemonCommands = (program: Command): void => {
             return;
           }
 
-          const { DaemonManager } = await loadDaemonManager();
+          const { DaemonManager } = await import("../../daemon/daemon-manager.js");
           const daemon = new DaemonManager(logger);
 
           if (await daemon.isDaemonRunning(projectRoot)) {
@@ -201,7 +200,7 @@ export const registerDaemonCommands = (program: Command): void => {
       }
 
       try {
-        const { DaemonManager } = await loadDaemonManager();
+        const { DaemonManager } = await import("../../daemon/daemon-manager.js");
         const daemon = new DaemonManager(logger);
 
         if (!(await daemon.isDaemonRunning(projectRoot))) {
@@ -232,7 +231,7 @@ export const registerDaemonCommands = (program: Command): void => {
       const logger = createLogger(config.logging?.level || "info");
 
       try {
-        const { DaemonManager } = await loadDaemonManager();
+        const { DaemonManager } = await import("../../daemon/daemon-manager.js");
         const daemon = new DaemonManager(logger);
 
         const isRunning = await daemon.isDaemonRunning(projectRoot);
@@ -336,7 +335,7 @@ export const registerDaemonCommands = (program: Command): void => {
           exitWithError("❌ No target resolved for build");
         }
 
-        const target = targetToBuild as Target;
+        const target = targetToBuild;
 
         console.log(chalk.cyan(`🔨 Building ${target.name}...`));
         if (FileSystemUtils.readPauseFlag(projectRoot)) {
@@ -347,8 +346,10 @@ export const registerDaemonCommands = (program: Command): void => {
           );
         }
 
-        const stateManager = await instantiateStateManager(projectRoot, logger);
-        const builder = await createBuilderForTarget(target, projectRoot, logger, stateManager);
+        const { StateManager } = await import("../../state.js");
+        const stateManager = new StateManager(projectRoot, logger);
+        const { createBuilder } = await import("../../builders/index.js");
+        const builder = createBuilder(target, projectRoot, logger, stateManager);
 
         const startTime = Date.now();
         let lockHintShown = false;
