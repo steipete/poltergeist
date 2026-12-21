@@ -6,6 +6,7 @@ import type { PanelStatusScriptResult, PanelSummaryScriptResult } from "./types.
 
 const execAsync = promisify(exec);
 const DEFAULT_MAX_BUFFER = 1024 * 1024;
+const MAX_DISPLAY_LINES = 1000;
 
 interface ScriptExecutionOptions {
   projectRoot: string;
@@ -47,23 +48,18 @@ async function executeScript(
   } as const;
 
   const start = Date.now();
+  let durationMs: number;
+  let fullLines: string[];
+  let exitCode: number;
   try {
     const execution = execAsync(command, execOptions);
     const { stdout, stderr } = await execution;
-    const durationMs = Date.now() - start;
-    const fullLines = extractLines(stdout, stderr, 1000);
-    const formatted = formatTestOutput(fullLines, options.formatter ?? "auto", command);
-    const lines = formatted.slice(0, options.maxLines);
-    return {
-      lines,
-      // A SIGTERM handler can exit zero after exec has killed the child on timeout.
-      exitCode: execution.child.killed ? 124 : 0,
-      durationMs,
-      lastRun: now,
-      maxLines: options.maxLines,
-    };
+    durationMs = Date.now() - start;
+    // A SIGTERM handler can exit zero after exec has killed the child on timeout.
+    exitCode = execution.child.killed ? 124 : 0;
+    fullLines = extractLines(stdout, stderr, Number.POSITIVE_INFINITY);
   } catch (error) {
-    const durationMs = Date.now() - start;
+    durationMs = Date.now() - start;
     const execError = error as NodeJS.ErrnoException & {
       killed?: boolean;
       signal?: NodeJS.Signals | null;
@@ -72,26 +68,26 @@ async function executeScript(
     };
     const code = Number(execError.code);
     // exec uses null for killed processes and symbolic codes for launch/buffer errors.
-    const exitCode =
+    exitCode =
       execError.killed && (execError.signal || Number.isInteger(code))
         ? 124
         : Number.isInteger(code) && code !== 0
           ? code
           : 1;
-    const fullLines = extractLines(execError.stdout, execError.stderr, 1000);
+    fullLines = extractLines(execError.stdout, execError.stderr, Number.POSITIVE_INFINITY);
     if (fullLines.length === 0) {
       fullLines.push(`Error: ${execError.message}`);
     }
-    const formatted = formatTestOutput(fullLines, options.formatter ?? "auto", command);
-    const lines = formatted.slice(0, options.maxLines);
-    return {
-      lines,
-      exitCode,
-      durationMs,
-      lastRun: now,
-      maxLines: options.maxLines,
-    };
   }
+
+  const formatted = formatTestOutput(fullLines, options.formatter ?? "auto", command, exitCode);
+  return {
+    lines: formatted.slice(0, Math.min(options.maxLines, MAX_DISPLAY_LINES)),
+    exitCode,
+    durationMs,
+    lastRun: now,
+    maxLines: options.maxLines,
+  };
 }
 
 export async function runStatusScript(

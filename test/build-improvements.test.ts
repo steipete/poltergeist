@@ -60,6 +60,29 @@ describe("build output", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it("records a spawn error once even if close arrives during the state write", async () => {
+    const save = vi.spyOn(state, "updateBuildError");
+    const child = Object.assign(new ChildProcess(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+    vi.mocked(spawn).mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        child.emit("error", new Error("spawn ENOENT"));
+        child.emit("close", -2);
+      });
+      return child;
+    });
+
+    const result = await builder.build([]);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ status: "failure", error: "spawn ENOENT" });
+    expect((await state.readState(target.name))?.lastBuildError).toMatchObject({
+      exitCode: -1,
+      errorOutput: ["spawn ENOENT"],
+    });
+  });
+
   it("streams separate chunks to stdout before the child exits", async () => {
     const child = buildProcess(["Building", "Compiling"], [], null);
     const output: string[] = [];

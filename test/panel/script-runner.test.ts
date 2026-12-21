@@ -75,3 +75,32 @@ describe("script-runner", () => {
     expect(result.placement).toBe("summary");
   });
 });
+
+it.each([runStatusScript, runSummaryScript])(
+  "does not turn a failed coverage check into a passing summary",
+  async (run) => {
+    const result = await run(
+      {
+        label: "coverage",
+        command: `node -e "console.log('Tests  1 passed (1)'); console.error('ERROR: Coverage below threshold'); process.exitCode=1"`,
+        formatter: "ts",
+        maxLines: 1,
+      },
+      projectRoot,
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.lines).toEqual(["FAIL · ERROR: Coverage below threshold · 1 passed (1)"]);
+  },
+);
+
+it("finds test totals past 1,000 lines before limiting displayed output", async () => {
+  const result = await runStatusScript(
+    {
+      label: "tests",
+      command: `node -e "console.log('detail\\n'.repeat(1100)); console.log('Tests  10 failed (10)'); process.exitCode=1"`,
+      formatter: "ts",
+    },
+    projectRoot,
+  );
+  expect(result.lines).toEqual(["FAIL · 10 failed (10)"]);
+});
