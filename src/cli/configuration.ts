@@ -15,19 +15,14 @@ export class ConfigurationLoadError extends Error {
   }
 }
 
-/**
- * Load the Poltergeist configuration from disk and exit with a friendly
- * message when the config is invalid. This keeps command handlers slim while
- * preserving previous CLI behavior.
- */
 export async function loadConfiguration(configPath?: string): Promise<LoadedConfiguration> {
   try {
-    const result = await ConfigurationManager.getConfig(configPath);
-    return {
-      config: result.config,
-      projectRoot: result.projectRoot,
-      configPath: result.configPath,
-    };
+    const {
+      config,
+      projectRoot,
+      configPath: path,
+    } = await ConfigurationManager.getConfig(configPath);
+    return { config, projectRoot, configPath: path };
   } catch (error) {
     if (error instanceof ConfigurationError) {
       throw new ConfigurationLoadError(error.message);

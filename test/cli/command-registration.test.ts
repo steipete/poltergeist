@@ -1,43 +1,69 @@
 import { Command } from "commander";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { registerCliCommands } from "../../src/cli/commands/index.js";
+import { HELP_GROUPS } from "../../src/cli/help.js";
 
-const serializeCommand = (cmd: any) => ({
-  name: cmd.name(),
-  aliases: cmd.aliases(),
-  options: cmd.options.map((opt: any) => opt.flags).sort(),
+const program = new Command();
+registerCliCommands(program);
+
+it("preserves every command, alias and option spelling", () => {
+  const config = "-c, --config <path>";
+  const target = "-t, --target <name>";
+  const daemon = ["--log-level <level>", "--verbose", config, "-f, --foreground", target];
+  const registered = Object.fromEntries(
+    program.commands.map((command) => [
+      [command.name(), ...command.aliases()].join("/"),
+      command.options.map((option) => option.flags).sort(),
+    ]),
+  );
+
+  expect(registered).toEqual({
+    "haunt/start": daemon,
+    "stop/rest": [config],
+    restart: daemon,
+    build: ["--json", "--verbose", config, "-f, --force"],
+    pause: [config],
+    resume: [config],
+    panel: ["--git-mode <mode>", "--script-events", "--verbose", config],
+    status: ["--git-mode <mode>", "--json", "--verbose", config, target],
+    logs: ["--json", "-C, --channel <name>", config, "-f, --follow", "-t, --tail <number>"],
+    wait: ["--json", config, "-t, --timeout <seconds>"],
+    init: [
+      "--auto",
+      "--build-dir <dir>",
+      "--cmake",
+      "--cmake-no-configure",
+      "--dry-run",
+      "--generator <gen>",
+      "--no-auto-add",
+      "--preset <name>",
+    ],
+    list: [config],
+    clean: ["--dry-run", "--json", "-a, --all", "-d, --days <number>"],
+    polter: [
+      "--log-lines <number>",
+      "--no-logs",
+      "--restart-delay <ms>",
+      "--restart-signal <signal>",
+      "--verbose",
+      "-f, --force",
+      "-n, --no-wait",
+      "-t, --timeout <ms>",
+      "-w, --watch",
+    ],
+    version: [],
+  });
+  expect(program.commands).toHaveLength(Object.keys(registered).length);
 });
 
-describe("CLI command registration", () => {
-  it("registers all top-level commands", () => {
-    const program = new Command();
-    registerCliCommands(program);
-
-    const names = program.commands.map((cmd) => cmd.name());
-
-    expect(names).toContain("haunt");
-    expect(names).toContain("stop");
-    expect(names).toContain("restart");
-    expect(names).toContain("build");
-    expect(names).toContain("panel");
-    expect(names).toContain("status");
-    expect(names).toContain("logs");
-    expect(names).toContain("wait");
-    expect(names).toContain("init");
-    expect(names).toContain("list");
-    expect(names).toContain("clean");
-    expect(names).toContain("polter");
-    expect(names).toContain("version");
-  });
-
-  it("keeps command aliases and common options aligned", () => {
-    const program = new Command();
-    registerCliCommands(program);
-
-    const snapshot = Object.fromEntries(
-      program.commands.map((cmd) => [cmd.name(), serializeCommand(cmd)]),
+it("resolves the names and aliases advertised together in help to the same command", () => {
+  for (const command of HELP_GROUPS.flatMap((group) => group.commands)) {
+    const match = program.commands.find(
+      (item) => item.name() === command.name || item.aliases().includes(command.name),
     );
-
-    expect(snapshot).toMatchSnapshot();
-  });
+    expect(match, command.name).toBeDefined();
+    expect([match?.name(), ...(match?.aliases() ?? [])].sort()).toEqual(
+      [command.name, ...(command.aliases ?? [])].sort(),
+    );
+  }
 });

@@ -44,20 +44,12 @@ export const registerProjectCommands = (program: Command): void => {
 
       console.log(chalk.gray(poltergeistMessage("info", "Initializing configuration...")));
 
-      let projectType: ProjectType;
+      const projectType: ProjectType = options.cmake
+        ? "cmake"
+        : await watchmanManager.detectProjectType();
+      if (!options.cmake) console.log(chalk.blue(`Auto-detected project type: ${projectType}`));
 
-      if (options.cmake) {
-        projectType = "cmake";
-      } else if (options.auto) {
-        projectType = await watchmanManager.detectProjectType();
-        console.log(chalk.blue(`Auto-detected project type: ${projectType}`));
-      } else {
-        projectType = await watchmanManager.detectProjectType();
-        console.log(chalk.blue(`Auto-detected project type: ${projectType}`));
-      }
-
-      let config!: PoltergeistConfig;
-
+      let config: PoltergeistConfig;
       if (projectType === "cmake") {
         try {
           const analyzer = new CMakeProjectAnalyzer(projectRoot);
@@ -105,76 +97,73 @@ export const registerProjectCommands = (program: Command): void => {
           exitWithError(`Failed to analyze CMake project: ${error}`);
         }
       } else {
-        if (projectType === "swift" || projectType === "mixed") {
-          const xcodeProjects = await findXcodeProjects(projectRoot);
+        const xcodeProjects =
+          projectType === "swift" || projectType === "mixed"
+            ? await findXcodeProjects(projectRoot)
+            : [];
+        if (xcodeProjects.length) {
+          console.log(chalk.green(`✅ Found ${xcodeProjects.length} Xcode project(s)`));
 
-          if (xcodeProjects.length > 0) {
-            console.log(chalk.green(`✅ Found ${xcodeProjects.length} Xcode project(s)`));
+          const targets: Target[] = [];
+          const usedNames = new Set<string>();
 
-            const targets: Target[] = [];
-            const usedNames = new Set<string>();
+          for (const project of xcodeProjects) {
+            const projectDir = path.dirname(project.path);
+            const projectName = path.basename(project.path, path.extname(project.path));
+            const relativeDir = path.relative(projectRoot, projectDir) || ".";
+            const isIOS =
+              projectName.toLowerCase().includes("ios") ||
+              project.path.toLowerCase().includes("/ios/");
 
-            for (const project of xcodeProjects) {
-              const projectDir = path.dirname(project.path);
-              const projectName = path.basename(project.path, path.extname(project.path));
-              const relativeDir = path.relative(projectRoot, projectDir) || ".";
-              const isIOS =
-                projectName.toLowerCase().includes("ios") ||
-                project.path.toLowerCase().includes("/ios/");
+            const targetName =
+              projectName
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "")
+                .replace(/ios$/, "") || "app";
 
-              const targetName =
-                projectName
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]/g, "")
-                  .replace(/ios$/, "") || "app";
+            let finalTargetName = isIOS ? `${targetName}-ios` : targetName;
+            let suffix = 2;
+            while (usedNames.has(finalTargetName)) {
+              finalTargetName = isIOS ? `${targetName}${suffix}-ios` : `${targetName}${suffix}`;
+              suffix++;
+            }
+            usedNames.add(finalTargetName);
 
-              let finalTargetName = isIOS ? `${targetName}-ios` : targetName;
-              let suffix = 2;
-              while (usedNames.has(finalTargetName)) {
-                finalTargetName = isIOS ? `${targetName}${suffix}-ios` : `${targetName}${suffix}`;
-                suffix++;
-              }
-              usedNames.add(finalTargetName);
+            const buildScript = existsSync(path.join(projectDir, "scripts", "build.sh"));
+            const flag = project.type === "xcworkspace" ? "-workspace" : "-project";
+            const buildCommand = buildScript
+              ? `cd ${relativeDir} && ./scripts/build.sh --configuration Debug`
+              : `cd ${relativeDir} && xcodebuild ${flag} ${path.basename(project.path)} -scheme ${project.scheme || projectName} -configuration Debug build`;
 
-              const buildScript = existsSync(path.join(projectDir, "scripts", "build.sh"));
-              const buildCommand = buildScript
-                ? `cd ${relativeDir} && ./scripts/build.sh --configuration Debug`
-                : project.type === "xcworkspace"
-                  ? `cd ${relativeDir} && xcodebuild -workspace ${path.basename(project.path)} -scheme ${project.scheme || projectName} -configuration Debug build`
-                  : `cd ${relativeDir} && xcodebuild -project ${path.basename(project.path)} -scheme ${project.scheme || projectName} -configuration Debug build`;
+            const target: AppBundleTarget = {
+              name: finalTargetName,
+              type: "app-bundle",
+              buildCommand,
+              bundleId: guessBundleId(projectName, project.path),
+              watchPaths: [
+                `${relativeDir}/**/*.swift`,
+                `${relativeDir}/**/*.xcodeproj/**`,
+                `${relativeDir}/**/*.xcconfig`,
+                `${relativeDir}/**/*.entitlements`,
+                `${relativeDir}/**/*.plist`,
+              ],
+              environment: {
+                CONFIGURATION: "Debug",
+              },
+            };
 
-              const target: AppBundleTarget = {
-                name: finalTargetName,
-                type: "app-bundle",
-                buildCommand,
-                bundleId: guessBundleId(projectName, project.path),
-                watchPaths: [
-                  `${relativeDir}/**/*.swift`,
-                  `${relativeDir}/**/*.xcodeproj/**`,
-                  `${relativeDir}/**/*.xcconfig`,
-                  `${relativeDir}/**/*.entitlements`,
-                  `${relativeDir}/**/*.plist`,
-                ],
-                environment: {
-                  CONFIGURATION: "Debug",
-                },
-              };
-
-              if (isIOS) {
-                target.enabled = false;
-              }
-
-              targets.push(target);
+            if (isIOS) {
+              target.enabled = false;
             }
 
-            config = {
-              version: "1.0",
-              projectType: "swift",
-              targets,
-            };
-          } else {
-            config = generateDefaultConfig(projectType);
+            targets.push(target);
           }
+
+          config = {
+            version: "1.0",
+            projectType: "swift",
+            targets,
+          };
         } else {
           config = generateDefaultConfig(projectType);
         }
@@ -185,32 +174,17 @@ export const registerProjectCommands = (program: Command): void => {
       });
 
       const configJson = JSON.stringify(config, null, 2);
+      const detected = detectedTargets.map((t) => `${t.name} (${t.reason})`).join(", ");
 
       if (options.dryRun) {
         console.log(chalk.yellow("\n--dry-run mode, would create:"));
         console.log(chalk.gray("poltergeist.config.json:"));
         console.log(configJson);
-        if (detectedTargets.length > 0) {
-          console.log(
-            chalk.gray(
-              `Auto-detected targets (not written): ${detectedTargets
-                .map((t) => `${t.name} (${t.reason})`)
-                .join(", ")}`,
-            ),
-          );
-        }
+        if (detected) console.log(chalk.gray(`Auto-detected targets (not written): ${detected}`));
       } else {
         writeFileSync(configPath, configJson, "utf-8");
         console.log(chalk.green("✅ Created poltergeist.config.json"));
-        if (detectedTargets.length > 0) {
-          console.log(
-            chalk.gray(
-              `Auto-added targets: ${detectedTargets
-                .map((t) => `${t.name} (${t.reason})`)
-                .join(", ")}`,
-            ),
-          );
-        }
+        if (detected) console.log(chalk.gray(`Auto-added targets: ${detected}`));
 
         console.log(chalk.blue("\n📋 For AI Agent Integration (Claude, Cursor, etc.):"));
         console.log(chalk.gray("  Consider adding a CLAUDE.md file with instructions like:"));
@@ -245,9 +219,9 @@ export const registerProjectCommands = (program: Command): void => {
           console.log(`  Build: ${target.buildCommand}`);
           console.log(`  Watch: ${target.watchPaths.join(", ")}`);
 
-          if (target.type === "executable" && "outputPath" in target) {
+          if (target.type === "executable") {
             console.log(`  Output: ${target.outputPath}`);
-          } else if (target.type === "app-bundle" && "bundleId" in target) {
+          } else if (target.type === "app-bundle") {
             console.log(`  Bundle ID: ${target.bundleId}`);
             if (target.platform) {
               console.log(`  Platform: ${target.platform}`);
@@ -285,8 +259,8 @@ export const registerProjectCommands = (program: Command): void => {
         const stateDir = FileSystemUtils.getStateDirectory();
         const logger = createLogger();
         let removedCount = 0;
-        let candidateCount = 0;
-        const jsonReport: Array<Record<string, unknown>> = [];
+        const jsonReport: Array<{ file: string; project: string; target: string; reason: string }> =
+          [];
 
         if (process.env.POLTERGEIST_DEBUG_CLEAN === "true") {
           console.log("CLEAN files", JSON.stringify(stateFiles));
@@ -301,19 +275,14 @@ export const registerProjectCommands = (program: Command): void => {
           return fileName.replace(/\.state$/i, "");
         };
 
-        // Read the file being processed directly. Resolving it through a
-        // StateManager rooted at the current project would rebuild the path from
-        // that project root, so every file would resolve to the current
-        // project's state regardless of which file is being cleaned.
+        // Resolving the target through the current project would clean the wrong file.
         const readStateForFile = (file: string) => {
           try {
             const state: unknown = JSON.parse(readFileSync(join(stateDir, file), "utf-8"));
             if (!isPoltergeistState(state)) {
               return null;
             }
-            // Refresh liveness from the recorded pid, as StateManager.readState()
-            // does. A process that died without updating its own state file still
-            // has isActive true on disk, and would never be treated as stale.
+            // Crashed processes can leave isActive set on disk.
             if (state.process.pid !== process.pid) {
               state.process.isActive = ProcessManager.isProcessAlive(state.process.pid);
             }
@@ -347,42 +316,20 @@ export const registerProjectCommands = (program: Command): void => {
             );
           }
 
-          let shouldRemove = false;
-          let reason = "";
+          const heartbeat = new Date(state.process.lastHeartbeat).getTime();
+          if (!options.all && (state.process.isActive || !(heartbeat < ageThreshold))) continue;
 
-          if (options.all) {
-            shouldRemove = true;
-            reason = "all files";
-          } else if (!state.process?.isActive) {
-            const heartbeat = state.process?.lastHeartbeat
-              ? new Date(state.process.lastHeartbeat).getTime()
-              : undefined;
-            if (heartbeat !== undefined && heartbeat < ageThreshold) {
-              shouldRemove = true;
-              reason = `inactive for ${daysThreshold}+ days`;
-            }
-          }
-
-          if (!shouldRemove) {
-            continue;
-          }
-
-          candidateCount++;
-
+          const reason = options.all ? "all files" : `inactive for ${daysThreshold}+ days`;
           const actionLabel = options.dryRun ? "Would remove" : "Removing";
           const message = `${actionLabel}: ${file}`;
           console.log(options.dryRun ? chalk.blue(message) : chalk.yellow(message));
           console.log(`    Project: ${state.projectName || "unknown"}`);
           console.log(`    Target: ${state.target || targetName}`);
 
-          if (state.process?.lastHeartbeat) {
-            const heartbeatMs = new Date(state.process.lastHeartbeat).getTime();
-            if (!Number.isNaN(heartbeatMs)) {
-              const ageDays = Math.round((Date.now() - heartbeatMs) / msPerDay);
-              console.log(`    Age: ${ageDays} days`);
-            }
+          if (!Number.isNaN(heartbeat)) {
+            const ageDays = Math.round((Date.now() - heartbeat) / msPerDay);
+            console.log(`    Age: ${ageDays} days`);
           }
-
           console.log(`    Reason: ${reason}`);
           console.log();
 
@@ -410,7 +357,7 @@ export const registerProjectCommands = (program: Command): void => {
         }
 
         if (options.dryRun) {
-          console.log(chalk.blue(`Would remove ${candidateCount} state file(s)`));
+          console.log(chalk.blue(`Would remove ${jsonReport.length} state file(s)`));
         } else {
           console.log(
             chalk.green(poltergeistMessage("success", `Removed ${removedCount} state file(s)`)),
@@ -418,7 +365,7 @@ export const registerProjectCommands = (program: Command): void => {
           if (options.json) {
             console.log(
               JSON.stringify(
-                { removed: removedCount, candidates: candidateCount, files: jsonReport },
+                { removed: removedCount, candidates: jsonReport.length, files: jsonReport },
                 null,
                 2,
               ),

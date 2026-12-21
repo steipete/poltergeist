@@ -4,7 +4,6 @@ import {
   getPolterDescription,
   parsePolterOptions,
 } from "../../cli-shared/polter-command.js";
-import { loadRunWrapper } from "../loaders.js";
 
 export const registerPolterCommand = (program: Command): void => {
   const polterCommand = program
@@ -14,7 +13,7 @@ export const registerPolterCommand = (program: Command): void => {
   configurePolterCommand(polterCommand);
 
   polterCommand.action(async (target: string, args: string[], options) => {
-    const runWrapper = await loadRunWrapper();
+    const { runWrapper } = await import("../../polter.js");
     const parsedOptions = parsePolterOptions(options);
     await runWrapper(target, args, parsedOptions);
   });

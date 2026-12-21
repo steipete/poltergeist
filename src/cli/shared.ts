@@ -3,7 +3,7 @@ import type { PoltergeistConfig } from "../types.js";
 import type { LoadedConfiguration } from "./configuration.js";
 import { loadConfiguration, parseGitSummaryModeOption } from "./configuration.js";
 
-export const exitWithError = (message: string, code = 1): never => {
+export function exitWithError(message: string, code = 1): never {
   console.error(chalk.red(message));
   if (process.env.VITEST) {
     if ((process.exit as any)?.mock) {
@@ -16,7 +16,7 @@ export const exitWithError = (message: string, code = 1): never => {
     throw new Error(`EXIT:${code}:${message}`);
   }
   process.exit(code);
-};
+}
 
 export const loadConfigOrExit = async (
   configPath?: string,
