@@ -1,18 +1,15 @@
-// Logger implementation using LogTape for zero-dependency compilation
-// Falls back to SimpleLogger if LogTape is not available
-
 import chalk from "chalk";
-import { createWriteStream, existsSync, mkdirSync } from "fs";
+import { createWriteStream, existsSync, mkdirSync, type WriteStream } from "fs";
 import { dirname } from "path";
 
-// Try to import LogTape statically with optional dependency pattern
-let logtape: any = null;
-try {
-  // Static import that bundler can analyze
-  logtape = require("@logtape/logtape");
-} catch {
-  // LogTape not available - will use SimpleLogger
-  // This is expected in Bun compiled binaries where optional deps might not be bundled
+// Bun provides require in standalone binaries. Node ESM uses SimpleLogger.
+let logtape: typeof import("@logtape/logtape") | undefined;
+if (typeof require === "function") {
+  try {
+    logtape = require("@logtape/logtape");
+  } catch {
+    // Some standalone builds omit the console backend.
+  }
 }
 
 export interface Logger {
@@ -23,53 +20,54 @@ export interface Logger {
   success(message: string, metadata?: unknown): void;
 }
 
-// LogTape-based logger implementation
+const levels = ["debug", "info", "warn", "error"];
+
 class LogTapeLogger implements Logger {
-  private logger: any;
-  private targetName?: string;
+  constructor(
+    private readonly logger: import("@logtape/logtape").Logger,
+    private readonly logLevel: string,
+    private readonly targetName?: string,
+  ) {}
 
-  constructor(logger: any, targetName?: string) {
-    this.logger = logger;
-    this.targetName = targetName;
-  }
-
-  private formatMessage(message: string): string {
-    const ghost = "👻";
+  private write(
+    level: "info" | "warn" | "error" | "debug",
+    message: string,
+    metadata: unknown,
+  ): void {
+    if (levels.indexOf(level) < levels.indexOf(this.logLevel)) return;
     const target = this.targetName ? `${chalk.blue(`[${this.targetName}]`)} ` : "";
-    return `${ghost} ${target}${message}`;
+    this.logger[level](`👻 ${target}${message}`, { target: this.targetName, metadata });
   }
 
   info(message: string, metadata?: unknown): void {
-    this.logger.info(this.formatMessage(message), { target: this.targetName, metadata });
+    this.write("info", message, metadata);
   }
 
   error(message: string, metadata?: unknown): void {
-    this.logger.error(this.formatMessage(message), { target: this.targetName, metadata });
+    this.write("error", message, metadata);
   }
 
   warn(message: string, metadata?: unknown): void {
-    this.logger.warn(this.formatMessage(message), { target: this.targetName, metadata });
+    this.write("warn", message, metadata);
   }
 
   debug(message: string, metadata?: unknown): void {
-    this.logger.debug(this.formatMessage(message), { target: this.targetName, metadata });
+    this.write("debug", message, metadata);
   }
 
   success(message: string, metadata?: unknown): void {
-    this.logger.info(this.formatMessage(`✅ ${message}`), { target: this.targetName, metadata });
+    this.write("info", `✅ ${message}`, metadata);
   }
 }
 
-// Simple logger implementation without external dependencies
 export class SimpleLogger implements Logger {
-  private targetName?: string;
-  private logLevel: string;
-  private logStream?: any;
+  private readonly logStream?: WriteStream;
 
-  constructor(targetName?: string, logLevel: string = "info", logFile?: string) {
-    this.targetName = targetName;
-    this.logLevel = logLevel;
-
+  constructor(
+    private readonly targetName?: string,
+    private readonly logLevel: string = "info",
+    logFile?: string,
+  ) {
     if (logFile) {
       try {
         const dir = dirname(logFile);
@@ -79,22 +77,14 @@ export class SimpleLogger implements Logger {
         // Clear the log file for this target (one build = one log)
         this.logStream = createWriteStream(logFile, { flags: "w" });
         this.logStream.on("error", (error: unknown) => {
-          // Swallow stream errors (e.g., when temp directories are cleaned up in tests)
           if (process.env.POLTERGEIST_DEBUG_LOGGER === "true") {
             console.error("Logger stream error:", error);
           }
         });
       } catch {
-        // Ignore file logging errors
+        // Console logging stays available if the directory is not writable.
       }
     }
-  }
-
-  private shouldLog(level: string): boolean {
-    const levels = ["debug", "info", "warn", "error"];
-    const currentIndex = levels.indexOf(this.logLevel);
-    const messageIndex = levels.indexOf(level);
-    return messageIndex >= currentIndex;
   }
 
   private formatMessage(level: string, message: string): string {
@@ -109,144 +99,95 @@ export class SimpleLogger implements Logger {
       const timestamp = new Date().toISOString();
       const levelStr = level.toUpperCase().padEnd(5);
       const target = this.targetName ? `[${this.targetName}] ` : "";
-      // Simple plain text format: timestamp level: [target] message
       this.logStream.write(`${timestamp} ${levelStr}: ${target}${message}\n`);
     }
   }
 
-  // Method to flush the stream (useful for tests)
   public flush(): void {
-    if (this.logStream && typeof this.logStream.end === "function") {
-      this.logStream.end();
-    }
+    this.logStream?.end();
+  }
+
+  private write(
+    level: "info" | "warn" | "error" | "debug",
+    message: string,
+    metadata: unknown,
+    color?: (text: string) => string,
+  ): void {
+    if (levels.indexOf(level) < levels.indexOf(this.logLevel)) return;
+    const channel = level === "warn" || level === "error" ? level : "log";
+    const formatted = this.formatMessage(level, message);
+    console[channel](color ? color(formatted) : formatted);
+    if (metadata) console[channel](metadata);
+    this.writeToFile(level, message);
   }
 
   info(message: string, metadata?: unknown): void {
-    if (this.shouldLog("info")) {
-      const formatted = this.formatMessage("info", message);
-      console.log(formatted);
-      if (metadata) console.log(metadata);
-      this.writeToFile("info", message);
-    }
+    this.write("info", message, metadata);
   }
 
   error(message: string, metadata?: unknown): void {
-    if (this.shouldLog("error")) {
-      const formatted = this.formatMessage("error", message);
-      console.error(chalk.red(formatted));
-      if (metadata) console.error(metadata);
-      this.writeToFile("error", message);
-    }
+    this.write("error", message, metadata, chalk.red);
   }
 
   warn(message: string, metadata?: unknown): void {
-    if (this.shouldLog("warn")) {
-      const formatted = this.formatMessage("warn", message);
-      console.warn(chalk.yellow(formatted));
-      if (metadata) console.warn(metadata);
-      this.writeToFile("warn", message);
-    }
+    this.write("warn", message, metadata, chalk.yellow);
   }
 
   debug(message: string, metadata?: unknown): void {
-    if (this.shouldLog("debug")) {
-      const formatted = this.formatMessage("debug", message);
-      console.log(chalk.gray(formatted));
-      if (metadata) console.log(metadata);
-      this.writeToFile("debug", message);
-    }
+    this.write("debug", message, metadata, chalk.gray);
   }
 
   success(message: string, metadata?: unknown): void {
-    if (this.shouldLog("info")) {
-      const formatted = this.formatMessage("info", `✅ ${message}`);
-      console.log(chalk.green(formatted));
-      if (metadata) console.log(metadata);
-      this.writeToFile("info", `✅ ${message}`);
-    }
+    this.write("info", `✅ ${message}`, metadata, chalk.green);
   }
 }
 
-// Main logger factory
 export function createLogger(logFile?: string, logLevel?: string, targetName?: string): Logger {
   const level = logLevel || "info";
 
-  // Try to use LogTape if available
   const isTestEnv =
     process.env.NODE_ENV === "test" ||
     Boolean(process.env.VITEST) ||
     Boolean(process.env.VITEST_POOL_ID) ||
     Boolean(process.env.VITEST_WORKER_ID) ||
-    (typeof process !== "undefined" &&
-      Array.isArray(process.argv) &&
-      process.argv.some((arg) => arg.includes("vitest")));
-  const shouldUseLogTape = logtape && !isTestEnv;
-  if (shouldUseLogTape) {
+    process.argv.some((arg) => arg.includes("vitest"));
+  // The bundled LogTape core only supplies the console sink. File logs use the
+  // plain text format consumed by the CLI and menu bar app.
+  if (!logFile && logtape && !isTestEnv) {
     try {
-      const { configure, getLogger, getConsoleSink, getFileSink } = logtape;
-
-      // Configure LogTape
-      const sinks: any = {
-        console: getConsoleSink({
-          formatter: (record: any) => {
-            const ghost = "👻";
-            const time = new Date().toLocaleTimeString("en-US", { hour12: false });
-            const level = record.level.toUpperCase().padEnd(5);
-            const category = record.category.join("/");
-            return `${ghost} [${time}] ${level} [${category}] ${record.message.join("")}`;
-          },
-        }),
-      };
-
-      if (logFile) {
-        const dir = dirname(logFile);
-        if (!existsSync(dir)) {
-          mkdirSync(dir, { recursive: true });
-        }
-        sinks.file = getFileSink(logFile, {
-          // Use plain text format instead of JSON
-          formatter: (record: any) => {
-            const timestamp = new Date().toISOString();
-            const levelStr = record.level.toUpperCase().padEnd(5);
-            const message = record.message.join("");
-            return `${timestamp} ${levelStr}: ${message}`;
-          },
-        });
-      }
-
-      configure({
-        sinks,
+      const { configureSync, getLogger, getConsoleSink } = logtape;
+      const sink = getConsoleSink({
+        formatter: (record) => {
+          const ghost = "👻";
+          const time = new Date().toLocaleTimeString("en-US", { hour12: false });
+          const level = record.level.toUpperCase().padEnd(5);
+          const category = record.category.join("/");
+          return `${ghost} [${time}] ${level} [${category}] ${record.message.join("")}`;
+        },
+      });
+      // LogTape shares this category across instances. Each wrapper filters its own messages.
+      configureSync({
+        sinks: { console: sink },
         filters: {},
-        loggers: [
-          {
-            category: ["poltergeist"],
-            level: level as any,
-            sinks: logFile ? ["console", "file"] : ["console"],
-          },
-        ],
-        reset: true, // Allow reconfiguration for tests
+        loggers: [{ category: ["poltergeist"], lowestLevel: "debug", sinks: ["console"] }],
+        reset: true,
       });
 
       const logger = getLogger(["poltergeist"]);
-      return new LogTapeLogger(logger, targetName);
+      return new LogTapeLogger(logger, level, targetName);
     } catch {
       // Fall back to SimpleLogger if LogTape configuration fails
     }
   }
 
-  // Fall back to SimpleLogger
   return new SimpleLogger(targetName, level, logFile);
 }
 
-// Target-aware logger wrapper
 export class TargetLogger implements Logger {
-  private logger: Logger;
-  private targetName?: string;
-
-  constructor(logger: Logger, targetName?: string) {
-    this.logger = logger;
-    this.targetName = targetName;
-  }
+  constructor(
+    private readonly logger: Logger,
+    private readonly targetName?: string,
+  ) {}
 
   private formatMessage(message: string): string {
     const target = this.targetName ? `[${this.targetName}] ` : "";
@@ -274,12 +215,10 @@ export class TargetLogger implements Logger {
   }
 }
 
-// Create a logger for a specific target
 export function createTargetLogger(baseLogger: Logger, targetName: string): Logger {
   return new TargetLogger(baseLogger, targetName);
 }
 
-// Helper to create a simple console logger for CLI output
 export function createConsoleLogger(): {
   info: (message: string) => void;
   error: (message: string) => void;

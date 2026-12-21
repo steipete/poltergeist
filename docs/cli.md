@@ -85,6 +85,8 @@ poltergeist wait app
 poltergeist build app --json
 ```
 
+Set `logging.level` to `debug`, `info`, `warn`, or `error` to filter diagnostics. Only `logging.file` names a log file. Console commands leave project files named after log levels untouched.
+
 `status`, `wait`, `build`, and `clean` provide JSON modes where supported. Scripts can wait for a named target, inspect the result, or follow a target's build and test log channels without parsing the interactive panel.
 
 `logs` preserves raw compiler output, including JSON diagnostics, alongside daemon records. Raw output appears with the `build` level; records naming another target are filtered out when you select a target.

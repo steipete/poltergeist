@@ -1,7 +1,7 @@
 import chalk from "chalk";
 import type { Command } from "commander";
 import { createPoltergeist } from "../../factories.js";
-import { createLogger } from "../../logger.js";
+import { SimpleLogger } from "../../logger.js";
 import { runStatusPanel } from "../../panel/run-panel.js";
 import type { StatusObject } from "../../status/types.js";
 import type { PoltergeistConfig } from "../../types.js";
@@ -23,7 +23,10 @@ export const registerStatusCommands = (program: Command): void => {
     .option("--script-events", "Stream script events to stdout as JSONL")
     .action(async (options) => {
       const { config, projectRoot, configPath } = await loadConfigOrExit(options.config);
-      const logger = createLogger(options.verbose ? "debug" : config.logging?.level || "info");
+      const logger = new SimpleLogger(
+        undefined,
+        options.verbose ? "debug" : config.logging?.level || "info",
+      );
       const gitSummaryMode = parseGitModeOrExit(options.gitMode);
       await runStatusPanel({
         config,
@@ -48,7 +51,7 @@ export const registerStatusCommands = (program: Command): void => {
       const { config, projectRoot, configPath } = await loadConfigOrExit(options.config);
 
       try {
-        const logger = createLogger(config.logging?.level || "info");
+        const logger = new SimpleLogger(undefined, config.logging?.level || "info");
 
         if (view === "panel") {
           if (options.json) {
@@ -130,7 +133,7 @@ export const registerStatusCommands = (program: Command): void => {
     .option("--json", "Output result as JSON")
     .action(async (targetName, options) => {
       const { config, projectRoot } = await loadConfigOrExit(options.config);
-      const logger = createLogger(config.logging?.level || "info");
+      const logger = new SimpleLogger(undefined, config.logging?.level || "info");
       const poltergeist = createPoltergeist(config, projectRoot, logger, options.config || "");
 
       const status = await poltergeist.getStatus();
@@ -338,7 +341,7 @@ async function showLogs(
 ): Promise<void> {
   const logChannel = sanitizeLogChannel(options.channel ?? DEFAULT_LOG_CHANNEL);
 
-  const logger = createLogger(config.logging?.level || "info");
+  const logger = new SimpleLogger(undefined, config.logging?.level || "info");
   const poltergeist = createPoltergeist(config, projectRoot, logger, configPath || "");
   const status = await poltergeist.getStatus();
 

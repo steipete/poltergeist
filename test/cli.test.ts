@@ -163,6 +163,9 @@ vi.mock("../src/daemon/daemon-manager.js", () => {
 
 vi.mock("../src/logger.js", () => ({
   createLogger: vi.fn().mockReturnValue(mockLogger),
+  SimpleLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 // Mock console methods to capture output
