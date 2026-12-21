@@ -98,7 +98,7 @@ describe("shutdown cleanup after hook retirement failures", () => {
     const stoppingHook = vi.spyOn(first.postBuildRunner!, "stop").mockReturnValue(gate);
     const stopping = manager.stopTargets();
     await vi.waitFor(() => expect(stoppingHook).toHaveBeenCalled());
-    await manager.addTargets([target("second")]);
+    await manager.addTarget(target("second"));
     const second = manager.getTargetStates().get("second")!;
     const secondStop = vi.spyOn(second.postBuildRunner!, "stop");
     release();

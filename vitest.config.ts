@@ -56,7 +56,6 @@ export default defineConfig({
         "src/utils/process-manager.ts",
         "src/utils/glob-utils.ts",
         "src/utils/config-manager.ts",
-        "src/utils/native-notifier.ts",
         "src/utils/notifier-wrapper.ts",
         "src/utils/watchman-wrapper.ts",
       ],

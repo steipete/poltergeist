@@ -1,9 +1,7 @@
-// Configuration parser for the new generic target system
 import { existsSync, readFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { ZodError } from "zod";
 import { type PoltergeistConfig, PoltergeistConfigSchema } from "./types.js";
-// import { Logger } from './logger.js';
 
 export class ConfigurationError extends Error {
   constructor(message: string) {
@@ -15,12 +13,10 @@ export class ConfigurationError extends Error {
 export class ConfigLoader {
   private configPath: string;
   private projectRoot: string;
-  // private logger?: Logger;
 
   constructor(configPath: string) {
     this.configPath = resolve(configPath);
     this.projectRoot = dirname(this.configPath);
-    // this.logger = logger;
   }
 
   public loadConfig(): PoltergeistConfig {

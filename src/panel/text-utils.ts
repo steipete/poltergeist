@@ -20,27 +20,6 @@ export function centerText(text: string, width?: number): string {
   return `${" ".repeat(left)}${text}${" ".repeat(right)}`;
 }
 
-export function boxLines(lines: string[], maxWidth?: number): string {
-  if (lines.length === 0) return "";
-  const widestLine = Math.max(...lines.map((line) => visibleWidth(line)));
-  const boxWidth = maxWidth ? Math.max(4, maxWidth) : Math.max(4, widestLine + 2);
-  const contentWidth = boxWidth - 2;
-  const top = `┌${"─".repeat(contentWidth)}┐`;
-  const bottom = `└${"─".repeat(contentWidth)}┘`;
-  const body = lines.map((line) => {
-    const centered = visibleWidth(line) > contentWidth ? line : centerText(line, contentWidth);
-    return `│${pad(centered, contentWidth)}│`;
-  });
-  return [top, ...body, bottom].join("\n");
-}
-
-export function countLines(text: string): number {
-  if (!text) {
-    return 0;
-  }
-  return text.split("\n").length;
-}
-
 /**
  * Count how many terminal rows a block of text will occupy when wrapped to `maxWidth`.
  * ANSI color codes are ignored for width calculations.

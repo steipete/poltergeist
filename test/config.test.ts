@@ -1,6 +1,4 @@
-// Comprehensive tests for configuration loading and validation
-
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
@@ -11,6 +9,15 @@ import { ConfigurationManager } from "../src/utils/config-manager.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+const examples = join(__dirname, "../examples");
+it.each(readdirSync(examples).filter((file) => file.endsWith(".config.json")))(
+  "loads the example configuration %s",
+  (file) => {
+    const config = new ConfigLoader(join(examples, file)).loadConfig();
+    expect(config.targets.length).toBeGreaterThan(0);
+  },
+);
 
 describe("ConfigLoader", () => {
   let tempDir: string;

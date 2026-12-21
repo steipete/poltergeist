@@ -29,11 +29,7 @@ export function formatLogs(
 ): string {
   const safeLines = Array.isArray(lines) ? lines : [];
   const targetName = entry?.name ?? "Unknown";
-  const statusLabel =
-    entry?.status?.lastBuild?.status ??
-    entry?.status?.status ??
-    entry?.status?.lastBuild?.status ??
-    "";
+  const statusLabel = entry?.status?.lastBuild?.status ?? entry?.status?.status ?? "";
   const header = colors.header(
     `Logs — ${targetName}${statusLabel ? ` (${statusLabel})` : ""} · ${channel}${
       viewMode === "tests" ? " [tests]" : ""

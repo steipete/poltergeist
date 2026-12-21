@@ -21,7 +21,6 @@ error
 debug
 debug*
 info
-/test-manual/output.txt
 
 # Runtime data
 pids

@@ -48,11 +48,6 @@ export class WatchService {
     this.onFilesChanged = onFilesChanged;
   }
 
-  // Attach mock handlers in tests; real Watchman client already emits subscription callbacks.
-  public attachHandlersTo(_watchman?: IWatchmanClient): void {
-    // intentional no-op; keeps interface for potential spies
-  }
-
   public async subscribeTargets(targetStates: Map<string, TargetState>): Promise<void> {
     if (!this.watchman) return;
 

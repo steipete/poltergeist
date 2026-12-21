@@ -12,7 +12,6 @@ import { completeCleanup, stopAllTargets, stopTargetResources } from "./core/tar
 import type { TargetState } from "./core/target-state.js";
 import { WatchService } from "./core/watch-service.js";
 import type {
-  IBuilderFactory,
   IStateManager,
   IWatchmanClient,
   IWatchmanConfigManager,
@@ -20,18 +19,10 @@ import type {
 } from "./interfaces.js";
 import type { Logger } from "./logger.js";
 import { BuildNotifier } from "./notifier.js";
-import { PostBuildRunner } from "./post-build/post-build-runner.js";
 import { PriorityEngine } from "./priority-engine.js";
-import { ExecutableRunner } from "./runners/executable-runner.js";
 import { outputForBuild, targetForBuild } from "./core/build-context.js";
 import { isPoltergeistState, type PoltergeistState, StateManager } from "./state.js";
-import type {
-  BuildSchedulingConfig,
-  BuildStatus,
-  ExecutableTarget,
-  PoltergeistConfig,
-  Target,
-} from "./types.js";
+import type { BuildSchedulingConfig, BuildStatus, PoltergeistConfig, Target } from "./types.js";
 import { BuildStatusManager } from "./utils/build-status-manager.js";
 import { type ConfigChanges, detectConfigChanges } from "./utils/config-diff.js";
 import { ConfigurationManager } from "./utils/config-manager.js";
@@ -54,9 +45,8 @@ export class Poltergeist {
   private watchman?: IWatchmanClient;
   private notifier?: BuildNotifier;
   private readonly injectedNotifier?: BuildNotifier;
-  private builderFactory: IBuilderFactory;
   private watchmanConfigManager: IWatchmanConfigManager;
-  private targetStates: Map<string, TargetState> = new Map();
+  private readonly targetStates: Map<string, TargetState>;
   private isRunning = false;
   private stopping = false;
 
@@ -92,7 +82,6 @@ export class Poltergeist {
     this.configPath = configPath;
     this.logger = logger;
     this.stateManager = deps.stateManager;
-    this.builderFactory = deps.builderFactory;
     this.notifier = deps.notifier;
     this.injectedNotifier = deps.notifier;
     this.watchman = deps.watchmanClient;
@@ -155,8 +144,9 @@ export class Poltergeist {
       projectRoot,
       logger: this.logger,
       stateManager: this.stateManager,
-      builderFactory: this.builderFactory,
+      builderFactory: deps.builderFactory,
     });
+    this.targetStates = this.lifecycle.getTargetStates();
 
     this.lifecycleHooks = new LifecycleHooks({ logger: this.logger });
     this.configReload = new ConfigReloadOrchestrator({ configPath });
@@ -192,7 +182,7 @@ export class Poltergeist {
 
     const targetsToWatch = this.getTargetsToWatch(targetName);
     this.logTargetsToWatch(targetsToWatch.length);
-    await this.initializeTargetStates(targetsToWatch);
+    await this.lifecycle.initTargets(targetsToWatch, this.buildQueue);
 
     await this.ensureWatchman();
 
@@ -206,7 +196,6 @@ export class Poltergeist {
     });
 
     await this.watchService.subscribeTargets(this.targetStates);
-    this.watchService.attachHandlersTo(this.watchman);
     await this.watchService.subscribeConfig(this.configPath, (files) =>
       this.handleConfigChange(files),
     );
@@ -294,11 +283,6 @@ export class Poltergeist {
     } else {
       this.logger.info(`👻 [Poltergeist] Building ${count} enabled target(s)`);
     }
-  }
-
-  private async initializeTargetStates(targets: Target[]): Promise<void> {
-    await this.lifecycle.initTargets(targets, this.buildQueue);
-    this.targetStates = this.lifecycle.getTargetStates();
   }
 
   private async ensureWatchman(): Promise<void> {
@@ -633,84 +617,17 @@ export class Poltergeist {
     newConfig: PoltergeistConfig,
     changes: ConfigChanges,
   ): Promise<void> {
-    // Handle target removals
-    for (const name of changes.targetsRemoved) {
-      try {
-        this.logger.info(`➖ Removing target: ${name}`);
-        const state = this.targetStates.get(name);
-        await completeCleanup(
-          [
-            () => {
-              this.buildQueue?.unregisterTarget(name);
-            },
-            () => (state ? stopTargetResources(state) : undefined),
-            () => {
-              this.targetStates.delete(name);
-            },
-            () => this.stateManager.removeState(name),
-          ],
-          `Failed to remove target ${name}`,
-        );
-      } catch (error) {
-        this.logger.error(
-          `❌ Failed to remove target ${name}: ${error instanceof Error ? error.message : error}`,
-        );
-      }
-    }
-
-    // Handle target additions
+    await this.lifecycle.removeTargets(changes.targetsRemoved, this.buildQueue);
     for (const target of changes.targetsAdded) {
-      if (target.type !== "executable") {
-        this.logger.info(`ℹ️ Skipping non-executable target addition: ${target.name}`);
-        continue;
-      }
       try {
-        this.logger.info(`➕ Adding target: ${target.name}`);
-        const builder = this.builderFactory.createBuilder(
-          target,
-          this.projectRoot,
-          this.logger,
-          this.stateManager,
-        );
-
-        const runner = new ExecutableRunner(target as ExecutableTarget, {
-          projectRoot: this.projectRoot,
-          logger: this.logger,
-        });
-
-        const postBuildRunner =
-          target.postBuild && target.postBuild.length > 0
-            ? new PostBuildRunner({
-                targetName: target.name,
-                hooks: target.postBuild,
-                projectRoot: this.projectRoot,
-                stateManager: this.stateManager,
-                logger: this.logger,
-              })
-            : undefined;
-
-        this.targetStates.set(target.name, {
-          target,
-          builder,
-          watching: false,
-          pendingFiles: new Set(),
-          runner,
-          postBuildRunner,
-        });
-
-        if (this.buildQueue) {
-          this.buildQueue.registerTarget(target, builder);
-        }
-
-        await this.stateManager.initializeState(target);
+        await this.lifecycle.addTarget(target, this.buildQueue);
       } catch (error) {
         this.logger.error(
           `❌ Failed to add target ${target.name}: ${error instanceof Error ? error.message : error}`,
         );
       }
     }
-
-    await this.lifecycle.updateTargets(changes.targetsModified, this.buildQueue, this.targetStates);
+    await this.lifecycle.updateTargets(changes.targetsModified, this.buildQueue);
 
     // Apply other config changes
     if (changes.notificationsChanged && !this.injectedNotifier) {
