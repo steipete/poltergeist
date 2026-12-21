@@ -22,10 +22,6 @@ import {
 vi.mock("child_process", () => ({
   spawn: vi.fn(),
   execSync: vi.fn().mockReturnValue("abc123\n"),
-  exec: vi.fn((_cmd, callback) => {
-    // Mock exec for native-notifier - just call the callback
-    if (callback) callback(null, "", "");
-  }),
 }));
 
 describe("Error Recovery and Resilience", () => {

@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import { sortBy } from "es-toolkit/array";
-import type { PoltergeistConfig, Target } from "../types.js";
+import type { PoltergeistConfig } from "../types.js";
 import { ConfigurationManager } from "./config-manager.js";
 
 /**
@@ -109,16 +109,4 @@ export function validateTarget(targetName: string, config: PoltergeistConfig): v
 
     process.exit(1);
   }
-}
-
-/**
- * Get target if it exists, otherwise show error and exit
- */
-export function getTargetOrFail(targetName: string, config: PoltergeistConfig): Target {
-  const target = ConfigurationManager.findTarget(config, targetName);
-  if (!target) {
-    validateTarget(targetName, config);
-    throw new Error("Unreachable");
-  }
-  return target;
 }

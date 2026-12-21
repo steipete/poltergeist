@@ -433,16 +433,6 @@ function formatDaemonSuffix(activeDaemons: string[]): string {
   return ` (${formatted.join(", ")})`;
 }
 
-export function formatGlobalScripts(scripts: PanelStatusScriptResult[], width: number): string {
-  if (scripts.length === 0) {
-    return "";
-  }
-  const lines = scripts.flatMap((script) => formatScriptLines(script, "", width));
-  const divider = colors.line("─".repeat(Math.max(4, width)));
-  const header = `${divider}\n${colors.header("Global scripts:")}`;
-  return `\n${header}\n${lines.join("\n")}`;
-}
-
 export function formatDirtyFiles(snapshot: PanelSnapshot, maxWidth?: number): string {
   const dirtyFiles = snapshot.git.dirtyFileNames ?? [];
   const totalDirty = snapshot.git.dirtyFiles ?? dirtyFiles.length;

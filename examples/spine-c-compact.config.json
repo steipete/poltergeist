@@ -5,6 +5,7 @@
     {
       "name": "spine-c-debug",
       "type": "library",
+      "libraryType": "static",
       "enabled": true,
       "buildCommand": "./build.sh",
       "outputPath": "./build/libspine-c.a",
@@ -22,6 +23,7 @@
     {
       "name": "spine-c-release",
       "type": "library",
+      "libraryType": "static",
       "enabled": false,
       "buildCommand": "./build.sh release",
       "outputPath": "./build/libspine-c.a",
