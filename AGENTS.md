@@ -100,3 +100,7 @@ Edit guidance: keep the actual tool list inside this `<tools></tools>` block so 
 - `XcodeBuildMCP`: MCP wrapper around Xcode tooling; run `npx mcporter XcodeBuildMCP`.
 - `gh`: GitHub CLI for PRs, CI logs, releases, repo queries; run `gh help`.
 </tools>
+
+## Poltergeist
+
+Use Node.js 24+ and pnpm 11. The repository has no `docs:list` script. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [CLI guide](docs/cli.md). Build with `./runner pnpm run build` before running tests because several suites launch `dist/` directly. For the monitor, follow the [Swift test instructions](apps/mac/PoltergeistTests/README.md).

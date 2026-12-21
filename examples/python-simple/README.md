@@ -1,52 +1,17 @@
-# Python Simple Example
+# Watching Python tests
 
-A simple Python example for Poltergeist that demonstrates file watching and automatic test execution without requiring external dependencies.
+With Python 3 and Watchman installed, open `examples/python-simple`. Run `init` once in a fresh copy. If you already have a `poltergeist.config.json`, review it and skip initialization.
 
-## Features
-
-- **Calculator Module**: Basic arithmetic operations
-- **Statistics Module**: Simple statistical calculations
-- **Unit Tests**: Comprehensive test coverage using Python's built-in unittest
-- **No External Dependencies**: Uses only Python standard library
-
-## Structure
-
-```
-python-simple/
-├── src/
-│   ├── __init__.py
-│   ├── calculator.py    # Basic math operations
-│   ├── statistics.py    # Statistical calculations
-│   └── main.py         # Entry point
-├── tests/
-│   ├── test_calculator.py
-│   └── test_statistics.py
-└── poltergeist.config.json
-```
-
-## Usage
-
-Start Poltergeist to watch for changes:
-```bash
+```sh
+poltergeist init --auto
 poltergeist haunt
 ```
 
-Run tests manually:
-```bash
-python -m unittest discover -s tests -p '*.py' -v
+Edit a file under `src/` or `tests/`. The generated `tests` target runs the standard library test suite and writes the result to `test-results.txt`. Stop watching with `poltergeist stop`.
+
+To run the tests and the calculator example directly, use the following commands.
+
+```sh
+python3 -m unittest discover -s tests -p '*.py' -v
+python3 src/main.py
 ```
-
-Run the main program:
-```bash
-python src/main.py
-```
-
-## Testing
-
-Any changes to Python files will automatically trigger test execution. The test results are written to `test-results.txt`.
-
-This example demonstrates:
-- Automatic test execution on file changes
-- Python project structure
-- Unit testing without external dependencies
-- File watching with customized paths

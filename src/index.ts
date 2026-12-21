@@ -1,42 +1,25 @@
 /**
- * @fileoverview Poltergeist - The ghost that keeps your builds fresh
+ * Load a project configuration and read its current build state.
  *
- * A universal file watcher with auto-rebuild for any language or build system.
- * Poltergeist uses Facebook's Watchman for efficient file watching and provides
- * intelligent build prioritization, concurrent execution, and seamless integration
- * with development workflows.
+ * @example
+ * ```ts
+ * import { ConfigurationManager, createPoltergeist } from "@steipete/poltergeist";
  *
- * @example Basic Usage
- * ```typescript
- * import { Poltergeist, loadConfig, FactoryRegistry, StateManager } from '@steipete/poltergeist';
- *
- * const config = await loadConfig('poltergeist.config.json');
- * const dependencies = {
- *   stateManager: new StateManager(config, './project'),
- *   builderFactory: new FactoryRegistry(),
- *   // ... other dependencies
- * };
- * const poltergeist = new Poltergeist(config, './project', dependencies);
- *
- * await poltergeist.start();
+ * const project = await ConfigurationManager.discoverAndLoadConfig();
+ * if (!project) throw new Error("No poltergeist.config.json found");
+ * const { config, projectRoot, configPath } = project;
+ * const watcher = createPoltergeist(config, projectRoot, undefined, configPath);
+ * console.log(await watcher.getStatus());
  * ```
- *
- * @author Peter Steinberger <steipete@gmail.com>
- * @version 1.1.0
- * @license MIT
+ * @packageDocumentation
  */
-
 export * from "./build-queue.js";
-// Builder system
 export * from "./builders/index.js";
-// Configuration and validation
 export * from "./config.js";
 export * from "./factories.js";
 export * from "./interfaces.js";
-// Utilities and services
 export * from "./logger.js";
 export * from "./notifier.js";
-// Core engine exports
 export * from "./poltergeist.js";
 export * from "./priority-engine.js";
 export * from "./state.js";
@@ -45,11 +28,5 @@ export * from "./utils/build-status-manager.js";
 export * from "./utils/config-manager.js";
 export * from "./utils/filesystem.js";
 export * from "./utils/process-manager.js";
-// File watching system
 export { WatchmanClient, WatchSubscription } from "./watchman.js";
 export { WatchmanConfigManager } from "./watchman-config.js";
-
-/**
- * @namespace Poltergeist
- * @description Main namespace for all Poltergeist functionality
- */
