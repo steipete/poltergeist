@@ -11,8 +11,8 @@ import { StateManager } from "../src/state.js";
 import { SimpleLogger } from "../src/logger.js";
 import type { BuildSchedulingConfig, ExecutableTarget } from "../src/types.js";
 
-it.skipIf(process.platform === "win32").each(["target", "all"] as const)(
-  "cancels deferred builds with %s cancellation",
+it.skipIf(process.platform === "win32").each(["target", "all", "coalesce"] as const)(
+  "handles pending native builds (%s)",
   async (mode) => {
     const dir = mkdtempSync(join(tmpdir(), "poltergeist-queue-dedup-"));
     const priorStateDir = process.env.POLTERGEIST_STATE_DIR;
@@ -68,15 +68,21 @@ it.skipIf(process.platform === "win32").each(["target", "all"] as const)(
     try {
       await queue.queueTargetBuild(blocker);
       await wait(() => existsSync(join(dir, "ready")));
-      await queue.onFileChanged(["one.ts"], [blocker]);
-      if (mode === "target") {
-        await queue.onFileChanged(["app-only.ts"], [app]);
-        assert.equal(queue.cancelPendingBuilds("blocker"), 0);
-        assert.deepEqual(
-          queue.getQueueStatus().pending.map((entry) => entry.target),
-          ["app"],
-        );
-      } else queue.clearQueue();
+      if (mode === "coalesce") {
+        await queue.onFileChanged(["one.ts"], [app]);
+        await queue.onFileChanged(["two.ts"], [app]);
+        assert.equal(queue.getQueueStatus().pending.length, 1);
+      } else {
+        await queue.onFileChanged(["one.ts"], [blocker]);
+        if (mode === "target") {
+          await queue.onFileChanged(["app-only.ts"], [app]);
+          assert.equal(queue.cancelPendingBuilds("blocker"), 0);
+          assert.deepEqual(
+            queue.getQueueStatus().pending.map((entry) => entry.target),
+            ["app"],
+          );
+        } else queue.clearQueue();
+      }
       writeFileSync(join(dir, "release"), "release");
       await wait(
         () =>
@@ -84,15 +90,14 @@ it.skipIf(process.platform === "win32").each(["target", "all"] as const)(
           queue.getQueueStatus().pending.length === 0,
       );
       const builds = readFileSync(join(dir, "blocker-count"), "utf8").length;
-      console.log(JSON.stringify({ builds, stats: queue.getQueueStatus().stats }));
       assert.equal(builds, 1);
-      if (mode === "target") assert.equal(readFileSync(join(dir, "count"), "utf8"), "x");
+      if (mode !== "all") assert.equal(readFileSync(join(dir, "count"), "utf8"), "x");
       else assert.equal(existsSync(join(dir, "count")), false);
     } finally {
       writeFileSync(join(dir, "release"), "release");
       queue.clearQueue();
       for (const b of builders) b.stop();
-      await sleep(50);
+      await wait(() => queue.getQueueStatus().running.length === 0);
       await state.cleanup();
       rmSync(dir, { recursive: true, force: true });
       if (priorStateDir === undefined) delete process.env.POLTERGEIST_STATE_DIR;
