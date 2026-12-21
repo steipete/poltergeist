@@ -1,250 +1,77 @@
-import { spawn } from "child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
-import os from "os";
-import { join } from "path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runPolter } from "./helpers/run-polter.js";
+import { createTempProject } from "./helpers/temp-project.js";
 
 describe("polter fallback behavior", () => {
-  // Use a unique temporary directory outside the Poltergeist project
-  const testDir = join(os.tmpdir(), `pgrun-test-${Date.now()}`);
-  const configPath = join(testDir, "poltergeist.config.json");
-  const binaryPath = join(testDir, "test-cli.js");
+  let root: string;
 
   beforeEach(() => {
-    // Clean up from previous tests
-    if (existsSync(testDir)) {
-      rmSync(testDir, { recursive: true, force: true });
-    }
-    mkdirSync(testDir, { recursive: true });
+    root = createTempProject("polter-fallback-");
   });
 
-  afterEach(() => {
-    // Clean up after each test
-    if (existsSync(testDir)) {
-      rmSync(testDir, { recursive: true, force: true });
-    }
-  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  it("should fall back to stale execution when no config is found", async () => {
-    // Create a cross-platform mock binary (Node.js script)
-    writeFileSync(binaryPath, 'console.log("test-output");', { mode: 0o755 });
+  it("shows the resolved script and a stale warning in verbose mode without a config", async () => {
+    const binary = join(root, "test-cli.js");
+    writeFileSync(binary, 'console.log("test-output");');
+    const result = await runPolter(root, ["--verbose", "test-cli.js"]);
 
-    // Run polter from test directory (no config) - don't pass --help as it exits early
-    const result = await runPolter(testDir, "test-cli.js", [], { expectSuccess: true });
-
-    expect(result.stderr).toContain("[Poltergeist]");
-    expect(result.stderr).toContain("Executing potentially stale binary");
-    expect(result.stdout).toContain(
-      "[Poltergeist] Running binary: test-cli.js (potentially stale)",
-    );
-    // Note: Script output may not be captured on Windows CI due to stdio inheritance
-    if (process.platform !== "win32") {
-      expect(result.stdout).toContain("test-output");
-    }
-  });
-
-  it("runs non-executable CommonJS scripts through Node without a config", async () => {
-    writeFileSync(join(testDir, "demo.cjs"), "console.log(process.argv[2]);", { mode: 0o644 });
-    const result = await runPolter(testDir, "demo.cjs", ["--", "--sample"]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("--sample");
+    expect(result.stderr).toContain(
+      "No poltergeist.config.json found - attempting stale execution",
+    );
+    expect(result.stderr).toContain("Executing potentially stale binary");
+    expect(result.stdout).toContain(`Project root: ${root}`);
+    expect(result.stdout).toContain(`Binary path: ${binary}`);
+    expect(result.stdout).toContain("Status: Executing without build verification");
+    expect(result.stdout).toContain("Running binary: test-cli.js (potentially stale)");
+    expect(result.stdout).toContain("test-output");
   });
 
-  it("should fall back to stale execution when target not found in config", async () => {
-    // Create a valid config but without our target
-    const config = {
-      version: "1.0",
-      projectType: "node",
-      targets: [
-        {
-          name: "other-target",
-          type: "executable",
-          enabled: true,
-          outputPath: "./other-binary",
-          buildCommand: 'echo "build"',
-          watchPaths: ["src/**/*.ts"],
-        },
-      ],
-      watchman: {
-        useDefaultExclusions: true,
-        excludeDirs: [],
-        projectType: "node",
-        maxFileEvents: 10000,
-        recrawlThreshold: 3,
-        settlingDelay: 1000,
-      },
-      buildScheduling: {
-        parallelization: 1,
-        prioritization: {
-          enabled: true,
-          focusDetectionWindow: 300000,
-        },
-      },
-      notifications: {
-        enabled: true,
-      },
+  it("lists configured targets when falling back to an unknown target", async () => {
+    const target = {
+      name: "other-target",
+      type: "executable",
+      enabled: true,
+      outputPath: "./other-binary",
+      buildCommand: "echo build",
+      watchPaths: ["src/**/*.ts"],
     };
-    writeFileSync(configPath, JSON.stringify(config, null, 2));
-
-    // Create a cross-platform mock binary (Node.js script)
-    writeFileSync(binaryPath, 'console.log("fallback-output");', { mode: 0o755 });
-
-    const result = await runPolter(testDir, "test-cli.js", [], { expectSuccess: true });
-
-    expect(result.stderr).toContain("[Poltergeist]");
+    writeFileSync(
+      join(root, "poltergeist.config.json"),
+      JSON.stringify({ version: "1.0", projectType: "node", targets: [target] }),
+    );
+    writeFileSync(join(root, "test-cli.js"), 'console.log("fallback-output");');
+    const result = await runPolter(root, ["--verbose", "test-cli.js"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain("Target 'test-cli.js' not found in config");
     expect(result.stderr).toContain("Available configured targets:");
     expect(result.stderr).toContain("other-target");
-    // Note: Script output may not be captured on Windows CI due to stdio inheritance
-    if (process.platform !== "win32") {
-      expect(result.stdout).toContain("fallback-output");
-    }
+    expect(result.stdout).toContain("fallback-output");
   });
 
-  it("should handle missing binary gracefully", async () => {
-    // No config and no binary
-    const result = await runPolter(testDir, "nonexistent-cli", [], { expectSuccess: false });
-
-    expect(result.stderr).toContain("[Poltergeist] Binary not found for target 'nonexistent-cli'");
-    expect(result.stderr).toContain("Tried the following locations:");
-    expect(result.stderr).toContain("Try running: poltergeist start");
+  it("prints the search paths when the binary is missing", async () => {
+    const result = await runPolter(root, ["nonexistent-cli"]);
     expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Binary not found for target 'nonexistent-cli'");
+    expect(result.stderr).toContain("Tried the following locations:");
+    expect(result.stderr).toContain(join(root, "dist", "nonexistent-cli.js"));
+    expect(result.stderr).toContain("Try running: poltergeist start");
   });
 
-  it("should show verbose output in fallback mode", async () => {
-    // Create a cross-platform mock binary (Node.js script)
-    writeFileSync(binaryPath, 'console.log("verbose-test");', { mode: 0o755 });
-
-    const result = await runPolter(testDir, "test-cli.js", [], {
-      expectSuccess: true,
-      verbose: true,
-    });
-
-    expect(result.stderr).toContain(
-      "[Poltergeist] ⚠ No poltergeist.config.json found - attempting stale execution",
-    );
-    expect(result.stdout).toContain("Project root:");
-    expect(result.stdout).toContain("Binary path:");
-    expect(result.stdout).toContain("[Poltergeist] ⚠ Status: Executing without build verification");
-  });
-
-  it("should handle different binary extensions correctly", async () => {
-    const jsPath = join(testDir, "test-cli.js");
-    writeFileSync(jsPath, 'console.log("js-output");');
-
-    const result = await runPolter(testDir, "test-cli.js", [], { expectSuccess: true });
-
-    expect(result.stdout).toContain(
-      "[Poltergeist] Running binary: test-cli.js (potentially stale)",
-    );
-    expect(result.stdout).toContain("js-output");
-  });
-
-  it("should try multiple binary discovery paths", async () => {
-    // Create binary in build subdirectory - polter looks for exact name match
-    const buildDir = join(testDir, "build");
-    mkdirSync(buildDir);
-    const buildBinaryPath = join(buildDir, "test-cli.js");
-    writeFileSync(buildBinaryPath, 'console.log("build-output");', {
-      mode: 0o755,
-    });
-
-    const result = await runPolter(testDir, "test-cli", [], { expectSuccess: true });
-
-    expect(result.stdout).toContain("[Poltergeist] Running binary: test-cli (potentially stale)");
-    // Note: Script output may not be captured on Windows CI due to stdio inheritance
-    if (process.platform !== "win32") {
-      expect(result.stdout).toContain("build-output");
-    }
-  });
-
-  it("should handle cli suffix removal for binary discovery", async () => {
-    // Create binary without -cli suffix - polter looks for exact name match after suffix removal
-    const baseBinaryPath = join(testDir, "myapp.js");
-    writeFileSync(baseBinaryPath, 'console.log("base-app-output");', {
-      mode: 0o755,
-    });
-
-    const result = await runPolter(testDir, "myapp-cli", [], { expectSuccess: true });
-
-    expect(result.stdout).toContain("[Poltergeist] Running binary: myapp-cli (potentially stale)");
-    // Note: Script output may not be captured on Windows CI due to stdio inheritance
-    if (process.platform !== "win32") {
-      expect(result.stdout).toContain("base-app-output");
-    }
+  it.each([
+    ["test-cli", "build/test-cli.js"],
+    ["myapp-cli", "myapp.js"],
+    ["tool.mjs", "tool.mjs"],
+    ["demo.cjs", "demo.cjs"],
+  ])("runs %s via %s and preserves its arguments", async (target, script) => {
+    mkdirSync(join(root, "build"));
+    writeFileSync(join(root, script), "console.log(process.argv[2]);", { mode: 0o644 });
+    const result = await runPolter(root, [target, "--", "--sample"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`Running binary: ${target} (potentially stale)`);
+    expect(result.stdout).toContain("--sample");
   });
 });
-
-/**
- * Helper function to strip ANSI escape codes from output
- */
-function stripAnsiCodes(text: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequence removal
-  return text.replace(/\x1b\[[0-9;]*m/g, "");
-}
-
-/**
- * Helper function to run polter and capture output
- */
-async function runPolter(
-  cwd: string,
-  target: string,
-  args: string[] = [],
-  options: {
-    expectSuccess?: boolean;
-    verbose?: boolean;
-    timeout?: number;
-  } = {},
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const { verbose = false, timeout = 10000 } = options;
-
-  const polterPath = join(__dirname, "../dist/polter.js");
-  const polterArgs = [];
-
-  if (verbose) {
-    polterArgs.push("--verbose");
-  }
-
-  polterArgs.push(target, ...args);
-
-  return new Promise((resolve) => {
-    const child = spawn("node", [polterPath, ...polterArgs], {
-      cwd,
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, NO_COLOR: "1" }, // Disable colored output
-    });
-
-    let stdout = "";
-    let stderr = "";
-
-    child.stdout?.on("data", (data) => {
-      stdout += data.toString();
-    });
-
-    child.stderr?.on("data", (data) => {
-      stderr += data.toString();
-    });
-
-    const timeoutId = setTimeout(() => {
-      child.kill("SIGTERM");
-      resolve({ stdout: stripAnsiCodes(stdout), stderr: stripAnsiCodes(stderr), exitCode: -1 });
-    }, timeout);
-
-    child.on("exit", (code) => {
-      clearTimeout(timeoutId);
-      resolve({
-        stdout: stripAnsiCodes(stdout),
-        stderr: stripAnsiCodes(stderr),
-        exitCode: code || 0,
-      });
-    });
-
-    child.on("error", (error) => {
-      clearTimeout(timeoutId);
-      resolve({
-        stdout: stripAnsiCodes(stdout),
-        stderr: stripAnsiCodes(stderr + error.message),
-        exitCode: 1,
-      });
-    });
-  });
-}

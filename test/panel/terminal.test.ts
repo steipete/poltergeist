@@ -140,7 +140,8 @@ foreach ($path in $paths) {
     () => {
       const { root, directory } = fixture();
       const target = join(root, "target");
-      mkdirSync(target, { mode: 0o755 });
+      mkdirSync(target);
+      chmodSync(target, 0o755);
       symlinkSync(target, directory);
       expect(() => preparePanelLogs(directory)).toThrow();
       expect(lstatSync(target).mode & 0o777).toBe(0o755);
@@ -153,7 +154,8 @@ foreach ($path in $paths) {
       const { root, directory } = fixture();
       mkdirSync(directory);
       const target = join(root, "target");
-      writeFileSync(target, "unrelated data", { mode: 0o644 });
+      writeFileSync(target, "unrelated data");
+      chmodSync(target, 0o644);
       const file = join(directory, "pi-tui-crash.log");
       if (kind === "symlink") symlinkSync(target, file);
       else linkSync(target, file);

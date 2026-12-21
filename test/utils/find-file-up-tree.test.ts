@@ -10,7 +10,7 @@ vi.mock("fs", async (importOriginal) => {
   return {
     ...actual,
     existsSync(candidate: Parameters<typeof actual.existsSync>[0]) {
-      if (String(candidate) === "/poltergeist.config.json") {
+      if (String(candidate) === "/root-only.config.json") {
         return true;
       }
       return actual.existsSync(candidate);
@@ -89,7 +89,7 @@ describe("findFileUpTree", () => {
     const nested = join(root, "a");
     mkdirSync(nested, { recursive: true });
 
-    expect(FileSystemUtils.findFileUpTree("poltergeist.config.json", nested)).toBeNull();
+    expect(FileSystemUtils.findFileUpTree("root-only.config.json", nested)).toBeNull();
   });
 
   // A stuck dirname never returns, so Vitest's own timeout cannot fire.

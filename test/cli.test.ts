@@ -1,8 +1,9 @@
 // Comprehensive tests for CLI commands
 
 import { cloneDeep, mergeWith } from "es-toolkit/object";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
+import { createTempProject } from "./helpers/temp-project.js";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PoltergeistConfig } from "../src/types.js";
@@ -194,8 +195,7 @@ describe("CLI Commands", () => {
     // Store original cwd
     originalCwd = process.cwd();
 
-    // Create temp directory for tests
-    testDir = mkdirSync(join(tmpdir(), `poltergeist-cli-test-${Date.now()}`), { recursive: true });
+    testDir = createTempProject("poltergeist-cli-test-");
     configPath = join(testDir, "poltergeist.config.json");
 
     // Change to test directory
