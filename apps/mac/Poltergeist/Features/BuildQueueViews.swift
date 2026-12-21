@@ -1,11 +1,26 @@
-//
-//  BuildQueueViews.swift
-//  Poltergeist
-//
-
 import SwiftUI
 
-// Build queue section view
+@MainActor
+enum BuildTime {
+    static let duration: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.allowedUnits = [.hour, .minute, .second]
+        formatter.maximumUnitCount = 2
+        return formatter
+    }()
+
+    static func age(of date: Date, at now: Date = Date(), showSeconds: Bool = true) -> String {
+        let elapsed = now.timeIntervalSince(date)
+        if !showSeconds && elapsed < 60 { return "just now" }
+        if elapsed < 0 { return "now" }
+        if elapsed < 60 { return "\(Int(elapsed))s ago" }
+        if elapsed < 3600 { return "\(Int(elapsed / 60))m ago" }
+        if elapsed < 86400 { return "\(Int(elapsed / 3600))h ago" }
+        return "\(Int(elapsed / 86400))d ago"
+    }
+}
+
 struct BuildQueueSectionView: View {
     let title: String
     let icon: String
@@ -20,7 +35,6 @@ struct BuildQueueSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Section header
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .medium))
@@ -42,7 +56,6 @@ struct BuildQueueSectionView: View {
                     .cornerRadius(8)
             }
 
-            // Build items in a clear vertical list with better spacing
             VStack(spacing: 6) {
                 ForEach(builds.indices, id: \.self) { index in
                     let build = builds[index]
@@ -56,26 +69,14 @@ struct BuildQueueSectionView: View {
     }
 }
 
-// Build queue item view
 struct BuildQueueItemView: View {
     let build: BuildQueueSectionView.BuildDisplayItem
 
-    // Formatter for build durations
-    static let buildDurationFormatter: DateComponentsFormatter = {
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = [.hour, .minute, .second]
-        formatter.maximumUnitCount = 2
-        return formatter
-    }()
-
     var body: some View {
         HStack(spacing: 12) {
-            // Status indicator
             buildStatusIndicator
 
             VStack(alignment: .leading, spacing: 2) {
-                // Project and target
                 HStack(spacing: 4) {
                     Text(buildProjectName)
                         .font(.system(size: 13, weight: .semibold))
@@ -90,13 +91,11 @@ struct BuildQueueItemView: View {
                         .foregroundColor(.secondary)
                 }
 
-                // Additional info
                 buildAdditionalInfo
             }
 
             Spacer()
 
-            // Progress or duration
             buildRightInfo
         }
         .padding(.vertical, 8)
@@ -180,7 +179,7 @@ struct BuildQueueItemView: View {
 
         case .completed(let completedBuild):
             HStack(spacing: 4) {
-                Text(timeAgoString(from: completedBuild.completedAt))
+                Text(BuildTime.age(of: completedBuild.completedAt))
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
 
@@ -203,7 +202,6 @@ struct BuildQueueItemView: View {
         case .active(let activeBuild):
             VStack(alignment: .trailing, spacing: 2) {
                 if let progress = activeBuild.progress {
-                    // Progress bar
                     ProgressView(value: progress, total: 1.0)
                         .progressViewStyle(LinearProgressViewStyle())
                         .frame(width: 60)
@@ -213,7 +211,6 @@ struct BuildQueueItemView: View {
                         .font(.system(size: 10, weight: .medium))
                         .foregroundColor(.blue)
                 } else {
-                    // Elapsed time
                     Text(elapsedTimeString(from: activeBuild.startedAt))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.blue)
@@ -226,7 +223,7 @@ struct BuildQueueItemView: View {
                     .font(.system(size: 10))
                     .foregroundColor(.secondary)
 
-                Text(timeAgoString(from: queuedBuild.queuedAt))
+                Text(BuildTime.age(of: queuedBuild.queuedAt))
                     .font(.system(size: 11))
                     .foregroundColor(.orange)
             }
@@ -234,7 +231,7 @@ struct BuildQueueItemView: View {
         case .completed(let completedBuild):
             VStack(alignment: .trailing, spacing: 2) {
                 Text(
-                    BuildQueueItemView.buildDurationFormatter.string(from: completedBuild.duration)
+                    BuildTime.duration.string(from: completedBuild.duration)
                         ?? String(format: "%.1fs", completedBuild.duration)
                 )
                 .font(.system(size: 11, weight: .medium))
@@ -264,21 +261,6 @@ struct BuildQueueItemView: View {
             let minutes = Int(elapsed / 60)
             let seconds = Int(elapsed) % 60
             return "\(minutes)m\(seconds)s"
-        }
-    }
-
-    private func timeAgoString(from date: Date) -> String {
-        let elapsed = Date().timeIntervalSince(date)
-        if elapsed < 0 {
-            return "now"
-        } else if elapsed < 60 {
-            return "\(Int(elapsed))s ago"
-        } else if elapsed < 3600 {
-            return "\(Int(elapsed / 60))m ago"
-        } else if elapsed < 86400 {
-            return "\(Int(elapsed / 3600))h ago"
-        } else {
-            return "\(Int(elapsed / 86400))d ago"
         }
     }
 }

@@ -1,15 +1,7 @@
-//
-//  StatusBarController.swift
-//  Poltergeist
-//
-//  Created by Poltergeist on 2025.
-//
-
 import AppKit
 import SwiftUI
 import os.log
 
-/// Modern status bar controller with proper Swift 6 concurrency support
 @MainActor
 final class StatusBarController: NSObject {
     private let logger = Logger(subsystem: "com.poltergeist.monitor", category: "StatusBar")
@@ -19,71 +11,42 @@ final class StatusBarController: NSObject {
 
     override init() {
         super.init()
-        logger.info("🚀 Initializing StatusBarController")
         Task {
-            await setupStatusBar()
-            await startMonitoring()
+            setupStatusBar()
+            projectMonitor.startMonitoring()
         }
     }
 
-    private func setupStatusBar() async {
-        logger.info("📌 Setting up status bar item")
-
-        // Create status item with fixed length to prevent resizing issues
+    private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: 26)
 
         // Mark as visible to prevent automatic removal
         statusItem?.isVisible = true
 
         guard let button = statusItem?.button else {
-            logger.error("❌ Failed to create status bar button!")
+            logger.error("Failed to create status bar button")
             return
         }
 
-        logger.debug("✅ Status bar button created successfully")
-        await configureButton(button)
-    }
-
-    private func configureButton(_ button: NSStatusBarButton) async {
-        // Configure icon with modern async pattern
-        let icon = await loadStatusBarIcon()
-        button.image = icon
-
-        // Configure button behavior
+        button.image = loadStatusBarIcon()
         button.action = #selector(statusItemClicked)
         button.target = self
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.appearsDisabled = false
     }
 
-    private func loadStatusBarIcon() async -> NSImage? {
-        // Try custom icon first
+    private func loadStatusBarIcon() -> NSImage? {
         // swiftlint:disable:next object_literal
-        if let image = NSImage(named: "StatusBarIcon") {
-            image.isTemplate = true
-            logger.debug("✅ Loaded custom StatusBarIcon")
-            return image
-        }
-
-        // Fallback to SF Symbol
-        if let image = NSImage(
-            systemSymbolName: "ghost.fill", accessibilityDescription: "Poltergeist")
-        {
-            image.isTemplate = true
-            logger.debug("✅ Loaded SF Symbol ghost icon")
-            return image
-        }
-
-        logger.warning("⚠️ No status bar icon available")
-        return nil
+        let custom = NSImage(named: "StatusBarIcon")
+        let image =
+            custom
+            ?? NSImage(systemSymbolName: "ghost.fill", accessibilityDescription: "Poltergeist")
+        if image == nil { logger.warning("No status bar icon available") }
+        image?.isTemplate = true
+        return image
     }
 
-    private func startMonitoring() async {
-        projectMonitor.startMonitoring()
-        logger.debug("✅ Project monitoring started")
-    }
-
-    @objc private func statusItemClicked(_ sender: NSStatusBarButton?) {
+    @objc private func statusItemClicked(_: NSStatusBarButton?) {
         guard let event = NSApp.currentEvent else { return }
 
         if event.type == .rightMouseUp {
@@ -93,13 +56,9 @@ final class StatusBarController: NSObject {
         }
     }
 
-    @objc private func togglePopover() {
-        if let popover = popover {
-            if popover.isShown {
-                popover.performClose(nil)
-            } else {
-                showPopover()
-            }
+    private func togglePopover() {
+        if let popover, popover.isShown {
+            popover.performClose(nil)
         } else {
             showPopover()
         }
@@ -113,11 +72,9 @@ final class StatusBarController: NSObject {
         popover.behavior = .transient
         popover.animates = true
 
-        let contentView = StatusBarMenuView {
-            popover.performClose(nil)
-        }
-        .environment(projectMonitor)
-        .environment(Preferences.shared)
+        let contentView = StatusBarMenuView()
+            .environment(projectMonitor)
+            .environment(Preferences.shared)
 
         popover.contentViewController = NSHostingController(rootView: contentView)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -156,7 +113,7 @@ final class StatusBarController: NSObject {
                 menu.addItem(
                     NSMenuItem(
                         title: "Show All Projects...",
-                        action: #selector(showAllProjects),
+                        action: #selector(showPopoverFromMenu),
                         keyEquivalent: ""
                     ))
             }
@@ -230,10 +187,6 @@ final class StatusBarController: NSObject {
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }
 
-    @objc private func showAllProjects() {
-        showPopoverFromMenu()
-    }
-
     @objc private func showPopoverFromMenu() {
         if popover?.isShown == false {
             togglePopover()
@@ -251,25 +204,5 @@ final class StatusBarController: NSObject {
     @objc private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(nil)
-    }
-
-    // MARK: - Lifecycle
-
-    deinit {
-        logger.info("🗑️ StatusBarController deallocating")
-        // Note: UI cleanup happens automatically when object deallocates
-        // Cannot access @MainActor properties from nonisolated deinit in Swift 6
-    }
-
-    @MainActor
-    private func cleanupStatusBar() {
-        popover?.performClose(nil)
-        popover = nil
-
-        if let statusItem = statusItem {
-            NSStatusBar.system.removeStatusItem(statusItem)
-            logger.debug("✅ Status bar item removed")
-        }
-        statusItem = nil
     }
 }

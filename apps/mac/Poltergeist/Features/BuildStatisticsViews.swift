@@ -1,22 +1,7 @@
-//
-//  BuildStatisticsViews.swift
-//  Poltergeist
-//
-
 import SwiftUI
 
-// Build statistics dashboard
 struct BuildStatisticsDashboard: View {
     let statistics: BuildStatistics
-
-    // Formatter for build durations
-    static let buildDurationFormatter: DateComponentsFormatter = {
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = [.hour, .minute, .second]
-        formatter.maximumUnitCount = 2
-        return formatter
-    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -24,7 +9,6 @@ struct BuildStatisticsDashboard: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.primary)
 
-            // Statistics grid
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 2), spacing: 12) {
                 StatCard(
                     title: "Total Builds",
@@ -43,7 +27,7 @@ struct BuildStatisticsDashboard: View {
 
                 StatCard(
                     title: "Avg Build Time",
-                    value: BuildStatisticsDashboard.buildDurationFormatter.string(
+                    value: BuildTime.duration.string(
                         from: statistics.averageBuildTime)
                         ?? String(format: "%.1fs", statistics.averageBuildTime),
                     icon: "clock.fill",
@@ -64,7 +48,6 @@ struct BuildStatisticsDashboard: View {
     }
 }
 
-// Individual stat card
 struct StatCard: View {
     let title: String
     let value: String

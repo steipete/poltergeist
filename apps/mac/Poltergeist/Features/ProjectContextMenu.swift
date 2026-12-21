@@ -1,8 +1,3 @@
-//
-//  ProjectContextMenu.swift
-//  Poltergeist
-//
-
 import SwiftUI
 
 struct ProjectContextMenu: View {
@@ -41,17 +36,8 @@ struct ProjectContextMenu: View {
         Divider()
 
         Button(action: {
-            print("🔴 [ProjectContextMenu] Remove from Monitor clicked for project: \(project.name)")
-            print("🔴 [ProjectContextMenu] Project path: \(project.path)")
-            print("🔴 [ProjectContextMenu] Project hash: \(project.hash)")
-            print(
-                "🔴 [ProjectContextMenu] Project targets: \(project.targets.keys.joined(separator: ", "))"
-            )
-
             Task { @MainActor in
-                print("🔴 [ProjectContextMenu] Calling projectMonitor.removeProject...")
                 projectMonitor.removeProject(project)
-                print("🔴 [ProjectContextMenu] removeProject call completed")
             }
         }) {
             Label("Remove from Monitor", systemImage: "trash")
