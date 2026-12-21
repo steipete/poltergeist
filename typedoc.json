@@ -49,7 +49,6 @@
     "Reference"
   ],
   "theme": "default",
-  "plugin": ["typedoc-plugin-mermaid"],
   "gitRevision": "main",
   "gitRemote": "origin",
   "sourceLinkTemplate": "https://github.com/steipete/poltergeist/blob/{gitRevision}/{path}#L{line}",

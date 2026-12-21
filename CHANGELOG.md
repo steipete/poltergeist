@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Update semver to 7.8.6 for GHSA-rfgr-cjwv-66j6, refresh file matching and terminal rendering dependencies, and remove an unused atomic-write dependency. Thanks @dependabot!
 - Report timed-out panel status and summary scripts as failures; handle launch and output-buffer errors without hiding failures. Thanks @SebTardif!
 - Patch minimatch cache poisoning and refresh glob, terminal UI, regex, and Vite dependencies while preserving Node.js 24 support. Thanks @dependabot!
 

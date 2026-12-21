@@ -2,7 +2,7 @@
 
 This example demonstrates Poltergeist auto-detecting a Go module that uses the common `cmd/<name>/main.go` layout.
 
-The module selects patched Go 1.27.3 while retaining the Go 1.22 language minimum.
+The module keeps the Go 1.22 language minimum. The `toolchain` directive in [go.mod](go.mod) selects the patched compiler for CI.
 
 The generated configuration should include an enabled `greeter` target with the following properties:
 
