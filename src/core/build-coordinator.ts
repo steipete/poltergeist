@@ -1,11 +1,10 @@
 import type { IStateManager } from "../interfaces.js";
 import type { Logger } from "../logger.js";
 import type { BuildNotifier } from "../notifier.js";
-import type { Target } from "../types.js";
 import { BuildStatusManager } from "../utils/build-status-manager.js";
 import { FileSystemUtils } from "../utils/filesystem.js";
 import type { TargetState } from "./target-state.js";
-import { outputForBuild, targetForBuild } from "./build-context.js";
+import { outputForBuild, runTargetHooks } from "./build-context.js";
 
 interface BuildCoordinatorDeps {
   projectRoot: string;
@@ -43,15 +42,9 @@ export class BuildCoordinator {
   }
 
   public async performInitialBuilds(targetStates: Map<string, TargetState>): Promise<void> {
-    const buildPromises: Promise<void>[] = [];
-    for (const [name, state] of targetStates) {
-      const allFiles = await this.getAllWatchedFiles(state.target);
-      for (const file of allFiles) {
-        state.pendingFiles.add(file);
-      }
-      buildPromises.push(this.buildTarget(name, targetStates, true));
-    }
-    await Promise.all(buildPromises);
+    await Promise.all(
+      Array.from(targetStates.keys(), (name) => this.buildTarget(name, targetStates, true)),
+    );
   }
 
   public async buildTarget(
@@ -76,43 +69,15 @@ export class BuildCoordinator {
         // eslint-disable-next-line no-console
         console.log(`coordinator build start ${targetName}`);
       }
-      const buildPromise = builder.build(changedFiles, buildOptions);
-      const maybeVi = (
-        globalThis as {
-          vi?: { runAllTimersAsync?: () => Promise<void>; isFakeTimers?: () => boolean };
-        }
-      ).vi;
-      if (maybeVi?.runAllTimersAsync && maybeVi.isFakeTimers?.()) {
-        await maybeVi.runAllTimersAsync();
-      }
-      const status = await buildPromise;
+      const status = await builder.build(changedFiles, buildOptions);
       if (targetStates.get(targetName) !== state || state.builder !== builder) return;
-      if (process.env.VITEST && process.env.DEBUG_WAITS) {
-        // eslint-disable-next-line no-console
-        console.log("coordinator status", status.status, status.errorSummary ?? status.error);
-      }
       state.lastBuild = status;
       if (process.env.DEBUG_WAITS) {
         // eslint-disable-next-line no-console
         console.log(`coordinator build done ${targetName}`);
       }
 
-      if (state.runner) {
-        if (BuildStatusManager.isSuccess(status)) {
-          const builtTarget = targetForBuild(status, requestedTarget);
-          if (builtTarget.type === "executable") {
-            await state.runner.onBuildSuccess(builtTarget);
-          }
-        } else if (BuildStatusManager.isFailure(status)) {
-          state.runner.onBuildFailure(status);
-        }
-      }
-
-      if (BuildStatusManager.isSuccess(status)) {
-        state.postBuildRunner?.onBuildResult("success");
-      } else if (BuildStatusManager.isFailure(status)) {
-        state.postBuildRunner?.onBuildResult("failure");
-      }
+      await runTargetHooks(state, status, requestedTarget);
 
       if (this.notifiers.size > 0) {
         const dedupeKey = BuildStatusManager.isFailure(status)
@@ -166,10 +131,5 @@ export class BuildCoordinator {
         throw error instanceof Error ? error : new Error(String(error));
       }
     }
-  }
-
-  private async getAllWatchedFiles(_target: Target): Promise<string[]> {
-    // TODO: Implement real file discovery; for now, trigger full build
-    return [];
   }
 }

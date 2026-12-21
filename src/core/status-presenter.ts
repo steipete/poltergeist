@@ -1,7 +1,17 @@
 import type { IStateManager } from "../interfaces.js";
-import type { Logger } from "../logger.js";
 import type { PoltergeistState } from "../state.js";
-import type { PoltergeistConfig, Target } from "../types.js";
+import type { PoltergeistConfig } from "../types.js";
+import type { Logger } from "../logger.js";
+import type { Target } from "../types.js";
+
+function persistedStatus(state: PoltergeistState): string {
+  if (!state.process?.isActive) return state.lastBuild?.status || "stopped";
+  const start = state.process.startTime;
+  const graceMs = 30_000;
+  return typeof start === "string" && Date.now() - Date.parse(start) > graceMs
+    ? "failure"
+    : "running";
+}
 
 export interface StatusPresenterDeps {
   logger: Logger;
@@ -24,77 +34,29 @@ export class StatusPresenter {
     >,
   ): Promise<Record<string, unknown>> {
     const status: Record<string, unknown> = {};
-
-    const deriveStatus = (stateFile?: PoltergeistState, fallback?: string): string => {
-      if (!stateFile) return fallback ?? "unknown";
-      if (stateFile.process?.isActive) {
-        const start =
-          typeof stateFile.process.startTime === "string"
-            ? Date.parse(stateFile.process.startTime)
-            : undefined;
-        const startValid = Number.isFinite(start);
-        const graceMs = 30_000;
-        if (!fallback && startValid && Date.now() - (start as number) > graceMs) {
-          return "failure";
-        }
-        return fallback ?? "running";
-      }
-      if (stateFile.lastBuild?.status) {
-        return stateFile.lastBuild.status;
-      }
-      return fallback ?? "stopped";
-    };
-
-    const targetsToReport =
-      targetStates.size > 0
-        ? config.targets.filter((t) => targetStates.has(t.name))
-        : config.targets;
-
-    // All targets status (filtered when a subset is active)
-    for (const target of targetsToReport) {
+    const targets = targetStates.size
+      ? config.targets.filter((target) => targetStates.has(target.name))
+      : config.targets;
+    for (const target of targets) {
       const state = targetStates.get(target.name);
-      const stateFile = await this.deps.stateManager.readState(target.name);
-
-      if (state && stateFile) {
-        const targetStatus: Record<string, unknown> = {
-          status: "idle",
-          enabled: target.enabled,
-          type: target.type,
-          process: stateFile.process,
-          lastBuild: stateFile.lastBuild || state.lastBuild,
-          appInfo: stateFile.appInfo,
-          pendingFiles: state.pendingFiles.size,
-          buildStats: stateFile.buildStats,
-          buildCommand: target.buildCommand,
-        };
-        if (stateFile.postBuildResults) {
-          targetStatus.postBuild = Object.values(stateFile.postBuildResults);
-        }
-        status[target.name] = targetStatus;
-      } else if (stateFile) {
-        const targetStatus: Record<string, unknown> = {
-          status: deriveStatus(stateFile),
-          enabled: target.enabled,
-          type: target.type,
-          process: stateFile.process,
-          lastBuild: stateFile.lastBuild,
-          appInfo: stateFile.appInfo,
-          buildStats: stateFile.buildStats,
-          buildCommand: target.buildCommand,
-        };
-        if (stateFile.postBuildResults) {
-          targetStatus.postBuild = Object.values(stateFile.postBuildResults);
-        }
-        status[target.name] = targetStatus;
-      } else {
-        status[target.name] = {
-          status: "not running",
-          enabled: target.enabled,
-          type: target.type,
-        };
+      const file = await this.deps.stateManager.readState(target.name);
+      if (!file) {
+        status[target.name] = { status: "not running", enabled: target.enabled, type: target.type };
+        continue;
       }
+      status[target.name] = {
+        status: state ? "idle" : persistedStatus(file),
+        enabled: target.enabled,
+        type: target.type,
+        process: file.process,
+        lastBuild: state ? file.lastBuild || state.lastBuild : file.lastBuild,
+        appInfo: file.appInfo,
+        ...(state && { pendingFiles: state.pendingFiles.size }),
+        buildStats: file.buildStats,
+        buildCommand: target.buildCommand,
+        ...(file.postBuildResults && { postBuild: Object.values(file.postBuildResults) }),
+      };
     }
-
     return status;
   }
 }

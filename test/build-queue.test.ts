@@ -1,5 +1,3 @@
-// Build Queue Tests - Intelligent Build Queue Management
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IntelligentBuildQueue } from "../src/build-queue.js";
 import { PriorityEngine } from "../src/priority-engine.js";
@@ -69,151 +67,59 @@ describe("IntelligentBuildQueue", () => {
     vi.useRealTimers();
   });
 
-  describe("Target Registration", () => {
-    it("should register targets with builders", () => {
-      const mockBuilder = createMockBuilder("frontend");
+  function register(index: number) {
+    const target = targets[index];
+    const control = createControllableMockBuilder(target.name);
+    buildQueue.registerTarget(target, control.builder);
+    return control;
+  }
 
-      buildQueue.registerTarget(targets[0], mockBuilder);
+  it("starts only the targets affected by a batch of changes", async () => {
+    const frontend = register(0);
+    const backend = register(1);
+    const shared = register(2);
+    const files = ["frontend/src/app.ts", "backend/src/main.rs"];
+    await buildQueue.onFileChanged(files, targets);
 
-      expect(logger.debug).toHaveBeenCalledWith("Registered target: frontend");
-    });
-
-    it("should track registered targets", () => {
-      const mockBuilder = createMockBuilder("frontend");
-
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      const status = buildQueue.getQueueStatus();
-      expect(status.pending).toHaveLength(0);
-      expect(status.running).toHaveLength(0);
-    });
+    expect(frontend.builder.build).toHaveBeenCalledWith(files, expect.any(Object));
+    expect(backend.builder.build).toHaveBeenCalledWith(files, expect.any(Object));
+    expect(shared.builder.build).not.toHaveBeenCalled();
+    expect(buildQueue.getQueueStatus().running.map((item) => item.target)).toEqual([
+      "frontend",
+      "backend",
+    ]);
   });
 
-  describe("File Change Handling", () => {
-    it("should queue builds for file changes", async () => {
-      const { builder: mockBuilder } = createControllableMockBuilder("frontend");
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      await buildQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-
-      // Check immediately after queueing, before build starts
-      const status = buildQueue.getQueueStatus();
-      if (status.running.length > 0) {
-        // Build started immediately, check that it's running
-        expect(status.running).toHaveLength(1);
-        expect(status.running[0].target).toBe("frontend");
-      } else {
-        // Build is still pending
-        expect(status.pending).toHaveLength(1);
-        expect(status.pending[0].target).toBe("frontend");
-      }
-    });
-
-    it("should calculate priorities for queued builds", async () => {
-      const { builder: mockBuilder } = createControllableMockBuilder("frontend");
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      await buildQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-
-      const status = buildQueue.getQueueStatus();
-      // Priority should be set whether build is pending or running
-      if (status.running.length > 0) {
-        // Build started, but we can check the priority was calculated
-        expect(mockBuilder.build).toHaveBeenCalled();
-      } else {
-        expect(status.pending[0].priority).toBeGreaterThan(0);
-      }
-    });
-
-    it("should handle multiple file changes", async () => {
-      const { builder: frontendBuilder } = createControllableMockBuilder("frontend");
-      const { builder: backendBuilder } = createControllableMockBuilder("backend");
-
-      buildQueue.registerTarget(targets[0], frontendBuilder);
-      buildQueue.registerTarget(targets[1], backendBuilder);
-
-      await buildQueue.onFileChanged(
-        ["frontend/src/app.ts", "backend/src/main.rs"],
-        [targets[0], targets[1]],
-      );
-
-      const status = buildQueue.getQueueStatus();
-      // With parallelization=2, both builds might start immediately
-      const totalBuilds = status.pending.length + status.running.length;
-      expect(totalBuilds).toBe(2);
-    });
-
-    it("should deduplicate builds for same target", async () => {
-      const { builder: mockBuilder } = createControllableMockBuilder("frontend");
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      // First change
-      await buildQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-
-      // Second change for same target - should update existing entry
-      await buildQueue.onFileChanged(["frontend/src/component.ts"], [targets[0]]);
-
-      const status = buildQueue.getQueueStatus();
-      const totalBuilds = status.pending.length + status.running.length;
-      expect(totalBuilds).toBe(1);
-
-      // Should be either pending or running, but only one build total
-      if (status.running.length > 0) {
-        expect(status.running[0].target).toBe("frontend");
-      } else {
-        expect(status.pending[0].target).toBe("frontend");
-      }
-    });
-
-    it("should merge triggering files for deduplicated builds", async () => {
-      const mockBuilder = createMockBuilder("frontend");
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      await buildQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-      await buildQueue.onFileChanged(["frontend/src/component.ts"], [targets[0]]);
-
-      // Start processing to trigger build with merged files
-      await waitForAsync(100);
-
-      const status = buildQueue.getQueueStatus();
-      if (status.pending.length > 0) {
-        expect(status.pending[0].target).toBe("frontend");
-      }
-    });
+  it("coalesces changes during a build into one ordered, deduplicated follow-up", async () => {
+    const frontend = register(0);
+    await buildQueue.queueTargetBuild(targets[0]);
+    for (const file of ["a", "b", "a"]) {
+      await buildQueue.onFileChanged([`frontend/src/${file}.ts`], targets);
+    }
+    expect(frontend.builder.build).toHaveBeenCalledTimes(1);
+    frontend.complete();
+    await waitForAsync();
+    expect(frontend.builder.build).toHaveBeenCalledTimes(2);
+    expect(frontend.builder.build).toHaveBeenLastCalledWith(
+      ["frontend/src/a.ts", "frontend/src/b.ts"],
+      expect.any(Object),
+    );
   });
 
-  describe("Queue Processing", () => {
-    it("should respect parallelization limits", async () => {
-      config.parallelization = 1; // Serial mode
-      const serialQueue = new IntelligentBuildQueue(config, logger, priorityEngine);
+  it.each([1, 2, 10])("limits active jobs to %i", async (parallelization) => {
+    config.parallelization = parallelization;
+    const jobs = targets.map((_, index) => register(index));
+    for (const target of targets) await buildQueue.queueTargetBuild(target);
 
-      // Create controllable builders that don't complete automatically
-      const { builder: frontendBuilder, complete: completeFrontend } =
-        createControllableMockBuilder("frontend");
-      const { builder: backendBuilder, complete: completeBackend } =
-        createControllableMockBuilder("backend");
+    const active = Math.min(parallelization, jobs.length);
+    expect(buildQueue.getQueueStatus().running).toHaveLength(active);
+    expect(buildQueue.getQueueStatus().pending).toHaveLength(jobs.length - active);
+    jobs[0].complete();
+    await waitForAsync();
+    expect(buildQueue.getQueueStatus().running).toHaveLength(Math.min(active, jobs.length - 1));
+  });
 
-      serialQueue.registerTarget(targets[0], frontendBuilder);
-      serialQueue.registerTarget(targets[1], backendBuilder);
-
-      // Queue both builds
-      await serialQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-      await serialQueue.onFileChanged(["backend/src/main.rs"], [targets[1]]);
-
-      // Wait for queue processing
-      await waitForAsync(10);
-
-      const status = serialQueue.getQueueStatus();
-
-      // In serial mode, only one should be running at a time
-      expect(status.running.length).toBeLessThanOrEqual(1);
-      expect(status.pending.length + status.running.length).toBe(2);
-
-      // Clean up by completing builds
-      completeFrontend();
-      completeBackend();
-    });
-
+  describe("Queue processing", () => {
     it("should serialize CMake targets that share a build tree", async () => {
       const cmakeApp: Target = {
         name: "cmake-app",
@@ -260,68 +166,43 @@ describe("IntelligentBuildQueue", () => {
       frontend.complete();
     });
 
-    it("should process builds in priority order", async () => {
-      const frontendBuilder = createMockBuilder("frontend");
-      const backendBuilder = createMockBuilder("backend");
+    it("orders waiting targets by priority and keeps all pending files", async () => {
+      config.parallelization = 1;
+      const frontend = register(0);
+      const backend = register(1);
+      const blocker = register(2);
+      await buildQueue.queueTargetBuild(targets[2]);
+      await buildQueue.onFileChanged(["backend/src/main.rs"], targets);
+      await buildQueue.onFileChanged(["frontend/src/a.ts"], targets);
+      await buildQueue.onFileChanged(["frontend/src/b.ts"], targets);
+      const pending = buildQueue.getQueueStatus().pending;
+      expect(pending).toEqual(buildQueue.getPriorityInfo().queue);
+      expect(pending.map((entry) => entry.target)).toEqual(["frontend", "backend"]);
+      expect(pending[0].priority).toBeGreaterThan(pending[1].priority);
 
-      buildQueue.registerTarget(targets[0], frontendBuilder);
-      buildQueue.registerTarget(targets[1], backendBuilder);
-
-      // Create focus on frontend first
-      priorityEngine.recordChange(["frontend/src/app.ts"], targets);
-      priorityEngine.recordChange(["frontend/src/component.ts"], targets);
-
-      // Add both to queue
-      await buildQueue.onFileChanged(["frontend/src/new.ts"], [targets[0]]);
-      await buildQueue.onFileChanged(["backend/src/main.rs"], [targets[1]]);
-
-      const priorityInfo = buildQueue.getPriorityInfo();
-      const frontendPriority = priorityInfo.queue.find((q) => q.target === "frontend");
-      const backendPriority = priorityInfo.queue.find((q) => q.target === "backend");
-
-      // Frontend should have higher priority due to focus
-      if (frontendPriority && backendPriority) {
-        expect(frontendPriority.priority).toBeGreaterThan(backendPriority.priority);
-      }
+      blocker.complete();
+      await waitForAsync();
+      expect(frontend.builder.build).toHaveBeenCalledWith(
+        ["frontend/src/a.ts", "frontend/src/b.ts"],
+        expect.any(Object),
+      );
+      expect(backend.builder.build).not.toHaveBeenCalled();
     });
 
-    it("should handle build failures", async () => {
-      const mockBuilder = createMockBuilder("frontend");
-
-      // Make builder fail
-      vi.mocked(mockBuilder.build).mockResolvedValue({
-        status: "failure",
-        targetName: "frontend",
-        timestamp: new Date().toISOString(),
-        duration: 2000,
-        error: "Build failed",
-      });
-
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      await buildQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-
-      await waitForAsync(100);
-
-      const status = buildQueue.getQueueStatus();
-      expect(status.stats.failedBuilds).toBeGreaterThanOrEqual(0);
-    });
-
-    it("should track build statistics", async () => {
-      const mockBuilder = createMockBuilder("frontend");
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      await buildQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-
-      await waitForAsync(100);
-
-      const status = buildQueue.getQueueStatus();
-      expect(status.stats).toMatchObject({
-        totalBuilds: expect.any(Number),
-        successfulBuilds: expect.any(Number),
-        failedBuilds: expect.any(Number),
-        avgWaitTime: expect.any(Number),
-        avgBuildTime: expect.any(Number),
+    it("tracks successes, failures and the smoothed build duration", async () => {
+      const frontend = register(0);
+      await buildQueue.queueTargetBuild(targets[0]);
+      frontend.complete({ duration: 1000 });
+      await waitForAsync();
+      await buildQueue.queueTargetBuild(targets[0]);
+      frontend.fail("compilation failed");
+      await waitForAsync();
+      expect(buildQueue.getQueueStatus().stats).toEqual({
+        totalBuilds: 2,
+        successfulBuilds: 1,
+        failedBuilds: 1,
+        avgWaitTime: 0,
+        avgBuildTime: 100,
       });
     });
   });
@@ -357,210 +238,32 @@ describe("IntelligentBuildQueue", () => {
     });
   });
 
-  describe("Pending Rebuild Handling", () => {
-    it("should mark builds for rebuild when already running", async () => {
-      const mockBuilder = createMockBuilder("frontend");
+  describe("Queue management", () => {
+    it.each(["cancel", "clear"])(
+      "%s drops pending work without stopping an active build",
+      async (action) => {
+        config.parallelization = 1;
+        const frontend = register(0);
+        const backend = register(1);
+        await buildQueue.queueTargetBuild(targets[0]);
+        await buildQueue.queueTargetBuild(targets[1]);
+        await buildQueue.onFileChanged(["frontend/src/app.ts"], targets);
+        expect(buildQueue.getQueueStatus().pending).toHaveLength(1);
 
-      // Make build take time
-      vi.mocked(mockBuilder.build).mockImplementation(
-        () =>
-          new Promise((resolve) =>
-            setTimeout(
-              () =>
-                resolve({
-                  status: "success",
-                  targetName: "frontend",
-                  timestamp: new Date().toISOString(),
-                  duration: 3000,
-                }),
-              3000,
-            ),
-          ),
-      );
-
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      // Start first build
-      await buildQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-
-      await waitForAsync(50); // Let build start
-
-      // Try to queue another build while first is running
-      await buildQueue.onFileChanged(["frontend/src/component.ts"], [targets[0]]);
-
-      const status = buildQueue.getQueueStatus();
-
-      // Should have one running build and potentially one pending rebuild
-      expect(status.running.length).toBe(1);
-    });
-
-    it("should reschedule builds marked for rebuild", async () => {
-      const mockBuilder = createMockBuilder("frontend");
-
-      let buildCount = 0;
-      vi.mocked(mockBuilder.build).mockImplementation(() => {
-        buildCount++;
-        return Promise.resolve({
-          status: "success",
-          targetName: "frontend",
-          timestamp: new Date().toISOString(),
-          duration: 1000,
-        });
-      });
-
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      // Start first build
-      await buildQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-
-      // Queue rebuild while first is processing
-      await buildQueue.onFileChanged(["frontend/src/component.ts"], [targets[0]]);
-
-      await waitForAsync(200);
-
-      // Should have triggered at least the first build
-      expect(buildCount).toBeGreaterThanOrEqual(1);
-    });
-  });
-
-  describe("Queue Management", () => {
-    it("should provide queue status information", () => {
-      const status = buildQueue.getQueueStatus();
-
-      expect(status).toMatchObject({
-        pending: expect.any(Array),
-        running: expect.any(Array),
-        stats: expect.objectContaining({
-          totalBuilds: expect.any(Number),
-          successfulBuilds: expect.any(Number),
-          failedBuilds: expect.any(Number),
-          avgWaitTime: expect.any(Number),
-          avgBuildTime: expect.any(Number),
-        }),
-      });
-    });
-
-    it("should provide priority information", () => {
-      const priorityInfo = buildQueue.getPriorityInfo();
-
-      expect(priorityInfo).toMatchObject({
-        focus: expect.any(Array),
-        queue: expect.any(Array),
-      });
-    });
-
-    it("should cancel pending builds for specific targets", async () => {
-      // Use serial mode to ensure builds stay pending
-      config.parallelization = 1;
-      const serialQueue = new IntelligentBuildQueue(config, logger, priorityEngine);
-
-      const { builder: frontendBuilder } = createControllableMockBuilder("frontend");
-      const { builder: backendBuilder } = createControllableMockBuilder("backend");
-
-      serialQueue.registerTarget(targets[0], frontendBuilder);
-      serialQueue.registerTarget(targets[1], backendBuilder);
-
-      // Queue builds - first will start, second will be pending
-      await serialQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-      await serialQueue.onFileChanged(["backend/src/main.rs"], [targets[1]]);
-
-      await waitForAsync(10);
-
-      const cancelled = serialQueue.cancelPendingBuilds("backend");
-
-      expect(cancelled).toBeGreaterThanOrEqual(0);
-      // Only check for cancellation message if there were builds to cancel
-      if (cancelled > 0) {
-        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining("Cancelled"));
-      }
-    });
-
-    it("should clear entire queue", async () => {
-      // Use serial mode to ensure some builds stay pending
-      config.parallelization = 1;
-      const serialQueue = new IntelligentBuildQueue(config, logger, priorityEngine);
-
-      const { builder: frontendBuilder } = createControllableMockBuilder("frontend");
-      const { builder: backendBuilder } = createControllableMockBuilder("backend");
-
-      serialQueue.registerTarget(targets[0], frontendBuilder);
-      serialQueue.registerTarget(targets[1], backendBuilder);
-
-      // Queue builds
-      await serialQueue.onFileChanged(["frontend/src/app.ts"], [targets[0]]);
-      await serialQueue.onFileChanged(["backend/src/main.rs"], [targets[1]]);
-
-      await waitForAsync(10);
-
-      serialQueue.clearQueue();
-
-      const status = buildQueue.getQueueStatus();
-      expect(status.pending).toHaveLength(0);
-      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining("Cleared queue"));
-    });
-  });
-
-  describe("Configuration Edge Cases", () => {
-    it("should handle maximum parallelization", async () => {
-      const highParallelConfig = {
-        ...config,
-        parallelization: 10,
-      };
-
-      const highParallelQueue = new IntelligentBuildQueue(
-        highParallelConfig,
-        logger,
-        priorityEngine,
-      );
-
-      // Register many targets
-      const _builders = targets.map((target) => {
-        const builder = createMockBuilder(target.name);
-        highParallelQueue.registerTarget(target, builder);
-        return builder;
-      });
-
-      // Queue all builds
-      await highParallelQueue.onFileChanged(
-        targets.map((t) => `${t.name}/file.ts`),
-        targets,
-      );
-
-      await waitForAsync(100);
-
-      const status = highParallelQueue.getQueueStatus();
-
-      // Should be able to run up to parallelization limit
-      expect(status.running.length).toBeLessThanOrEqual(10);
-    });
-
-    it("should handle single parallelization (serial mode)", async () => {
-      const serialConfig = {
-        ...config,
-        parallelization: 1,
-      };
-
-      const serialQueue = new IntelligentBuildQueue(serialConfig, logger, priorityEngine);
-
-      const _builders = targets.map((target) => {
-        const builder = createMockBuilder(target.name);
-        serialQueue.registerTarget(target, builder);
-        return builder;
-      });
-
-      // Queue all builds
-      await serialQueue.onFileChanged(
-        targets.map((t) => `${t.name}/file.ts`),
-        targets,
-      );
-
-      await waitForAsync(100);
-
-      const status = serialQueue.getQueueStatus();
-
-      // In serial mode, only one build should run at a time
-      expect(status.running.length).toBeLessThanOrEqual(1);
-    });
+        if (action === "cancel") {
+          expect(buildQueue.cancelPendingBuilds("backend")).toBe(1);
+          expect(buildQueue.cancelPendingBuilds("frontend")).toBe(0);
+        } else {
+          buildQueue.clearQueue();
+        }
+        expect(buildQueue.getQueueStatus().running).toHaveLength(1);
+        frontend.complete();
+        await waitForAsync();
+        expect(backend.builder.build).not.toHaveBeenCalled();
+        expect(frontend.builder.build).toHaveBeenCalledTimes(1);
+        expect(buildQueue.getQueueStatus()).toMatchObject({ pending: [], running: [] });
+      },
+    );
 
     it("should handle disabled prioritization gracefully", async () => {
       const noPriorityConfig = {
@@ -692,65 +395,18 @@ describe("IntelligentBuildQueue", () => {
       );
     });
 
-    it("should handle empty file changes", async () => {
-      await buildQueue.onFileChanged([], targets);
-
-      const status = buildQueue.getQueueStatus();
-      expect(status.pending).toHaveLength(0);
-    });
-
-    it("should handle empty target lists", async () => {
+    it("does not enqueue work without targets", async () => {
       await buildQueue.onFileChanged(["some/file.ts"], []);
-
-      const status = buildQueue.getQueueStatus();
-      expect(status.pending).toHaveLength(0);
+      expect(buildQueue.getQueueStatus()).toMatchObject({ pending: [], running: [] });
     });
 
-    it("should handle invalid priority calculations", async () => {
-      const mockBuilder = createMockBuilder("frontend");
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      // This should not crash even with unusual file patterns
-      await buildQueue.onFileChanged([""], [targets[0]]);
-
-      const status = buildQueue.getQueueStatus();
-      // Should either ignore or handle gracefully
-      expect(status).toBeDefined();
-    });
-  });
-
-  describe("Performance and Scalability", () => {
-    it("should handle many simultaneous file changes efficiently", async () => {
-      const { builder: mockBuilder } = createControllableMockBuilder("frontend");
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      const manyFiles = Array.from({ length: 100 }, (_, i) => `frontend/src/file${i}.ts`);
-
-      const startTime = Date.now();
-      await buildQueue.onFileChanged(manyFiles, [targets[0]]);
-      const endTime = Date.now();
-
-      // Should process efficiently (less than 100ms for 100 files)
-      expect(endTime - startTime).toBeLessThan(100);
-
-      const status = buildQueue.getQueueStatus();
-      const totalBuilds = status.pending.length + status.running.length;
-      expect(totalBuilds).toBe(1); // Should deduplicate into single build
-    });
-
-    it("should handle rapid successive changes", async () => {
-      const { builder: mockBuilder } = createControllableMockBuilder("frontend");
-      buildQueue.registerTarget(targets[0], mockBuilder);
-
-      // Rapid fire changes
-      for (let i = 0; i < 20; i++) {
-        await buildQueue.onFileChanged([`frontend/src/file${i}.ts`], [targets[0]]);
-      }
-
-      const status = buildQueue.getQueueStatus();
-      // Should still deduplicate to single build
-      const totalBuilds = status.pending.length + status.running.length;
-      expect(totalBuilds).toBe(1);
-    });
+    it.each([{ files: [] }, { files: [""] }])(
+      "falls back to supplied targets for unmatched files %#",
+      async ({ files }) => {
+        const frontend = register(0);
+        await buildQueue.onFileChanged(files, [targets[0]]);
+        expect(frontend.builder.build).toHaveBeenCalledWith(files, expect.any(Object));
+      },
+    );
   });
 });

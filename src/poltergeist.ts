@@ -8,7 +8,7 @@ import { DebouncedBuildScheduler } from "./core/debounced-build-scheduler.js";
 import { LifecycleHooks } from "./core/lifecycle-hooks.js";
 import { StatusPresenter } from "./core/status-presenter.js";
 import { TargetLifecycleManager } from "./core/target-lifecycle.js";
-import { completeCleanup, stopAllTargets, stopTargetResources } from "./core/target-cleanup.js";
+import { completeCleanup, stopAllTargets } from "./core/target-cleanup.js";
 import type { TargetState } from "./core/target-state.js";
 import { WatchService } from "./core/watch-service.js";
 import type {
@@ -20,7 +20,7 @@ import type {
 import type { Logger } from "./logger.js";
 import { BuildNotifier } from "./notifier.js";
 import { PriorityEngine } from "./priority-engine.js";
-import { outputForBuild, targetForBuild } from "./core/build-context.js";
+import { outputForBuild, runTargetHooks } from "./core/build-context.js";
 import { isPoltergeistState, type PoltergeistState, StateManager } from "./state.js";
 import type { BuildSchedulingConfig, BuildStatus, PoltergeistConfig, Target } from "./types.js";
 import { BuildStatusManager } from "./utils/build-status-manager.js";
@@ -33,6 +33,19 @@ import { WatchmanConfigManager } from "./watchman-config.js";
 
 export interface PoltergeistStartOptions {
   waitForInitialBuilds?: boolean;
+}
+
+function schedulingConfig(config: PoltergeistConfig): BuildSchedulingConfig {
+  return {
+    parallelization: 2,
+    prioritization: {
+      enabled: true,
+      focusDetectionWindow: 300_000,
+      priorityDecayTime: 1_800_000,
+      buildTimeoutMultiplier: 2,
+    },
+    ...config.buildScheduling,
+  };
 }
 
 export class Poltergeist {
@@ -60,7 +73,7 @@ export class Poltergeist {
   private watchService?: WatchService;
   private buildCoordinator?: BuildCoordinator;
   private reloadTail: Promise<void> = Promise.resolve();
-  private statusPresenter: StatusPresenter;
+  private readonly statusPresenter: StatusPresenter;
   private debouncedScheduler: DebouncedBuildScheduler;
   private lifecycle: TargetLifecycleManager;
   private lifecycleHooks: LifecycleHooks;
@@ -95,18 +108,7 @@ export class Poltergeist {
       logger,
     );
 
-    // Initialize build scheduling configuration with defaults
-    this.buildSchedulingConfig = {
-      parallelization: 2,
-      prioritization: {
-        enabled: true,
-        focusDetectionWindow: 300000, // 5 minutes
-        priorityDecayTime: 1800000, // 30 minutes
-        buildTimeoutMultiplier: 2.0,
-      },
-      ...config.buildScheduling,
-    };
-
+    this.buildSchedulingConfig = schedulingConfig(config);
     if (process.env.VITEST && process.env.ENABLE_QUEUE_FOR_TESTS !== "1") {
       this.buildSchedulingConfig.prioritization.enabled = false;
     }
@@ -115,11 +117,7 @@ export class Poltergeist {
       this.priorityEngine = new PriorityEngine(this.buildSchedulingConfig, logger);
     }
 
-    this.statusPresenter = new StatusPresenter({
-      logger: this.logger,
-      stateManager: this.stateManager,
-    });
-
+    this.statusPresenter = new StatusPresenter({ logger, stateManager: this.stateManager });
     this.debouncedScheduler = new DebouncedBuildScheduler({
       defaultDelayMs: this.config.watchman?.settlingDelay || 1000,
       buildTarget: async (name, files, state) => {
@@ -302,17 +300,12 @@ export class Poltergeist {
     });
   }
 
-  /**
-   * Setup Watchman configuration - no backwards compatibility
-   */
   private async setupWatchmanConfig(): Promise<void> {
     this.logger.info("🔧 Setting up Watchman configuration...");
 
     try {
-      // Strict validation - fail fast if config is invalid
       await this.watchmanConfigManager.ensureConfigUpToDate(this.config);
 
-      // Suggest optimizations if available
       const suggestions = await this.watchmanConfigManager.suggestOptimizations();
       if (suggestions.length > 0) {
         this.logger.info("💡 Optimization suggestions:");
@@ -322,7 +315,7 @@ export class Poltergeist {
       }
     } catch (error) {
       this.logger.error("❌ Watchman configuration setup failed");
-      throw error; // Fail fast - no fallbacks
+      throw error;
     }
   }
 
@@ -374,16 +367,7 @@ export class Poltergeist {
       steps.push(() => this.reloadTail);
     }
     if (targetName) {
-      const state = this.targetStates.get(targetName);
-      if (state) {
-        steps.push(
-          () => stopTargetResources(state),
-          () => {
-            this.targetStates.delete(targetName);
-          },
-          () => this.stateManager.removeState(targetName),
-        );
-      }
+      steps.push(() => this.lifecycle.stopTargets(targetName));
     } else {
       steps.push(
         () => stopAllTargets(this.targetStates),
@@ -520,19 +504,18 @@ export class Poltergeist {
     this.applyPausedState(paused, "api");
   }
 
-  // Exposed for tests: delegate to utility diff detector.
   public detectConfigChanges(current: PoltergeistConfig, next: PoltergeistConfig): ConfigChanges {
     return detectConfigChanges(current, next);
   }
 
   private async handleQueuedBuildResult(
     result: BuildStatus,
-    _request: { target: Target; builder?: BaseBuilder },
+    request: { target: Target; builder?: BaseBuilder },
   ): Promise<void> {
-    const targetName = result.targetName ?? _request.target.name;
+    const targetName = result.targetName ?? request.target.name;
     const state = this.targetStates.get(targetName);
     if (!state) return;
-    if (_request.builder && _request.builder !== state.builder) return;
+    if (request.builder && request.builder !== state.builder) return;
 
     state.lastBuild = result;
     state.pendingFiles.clear();
@@ -541,29 +524,16 @@ export class Poltergeist {
       await this.stateManager.updateBuildStatus(targetName, result);
     }
 
-    if (state.runner) {
-      if (BuildStatusManager.isSuccess(result)) {
-        const builtTarget = targetForBuild(result, _request.target);
-        if (builtTarget.type === "executable") {
-          await state.runner.onBuildSuccess(builtTarget);
-        }
-      } else if (BuildStatusManager.isFailure(result)) {
-        state.runner.onBuildFailure(result);
-      }
-    }
-
+    await runTargetHooks(state, result, request.target);
+    if (!this.notifier) return;
     if (BuildStatusManager.isSuccess(result)) {
-      state.postBuildRunner?.onBuildResult("success");
-      if (this.notifier) {
-        const message = BuildStatusManager.formatNotificationMessage(
-          result,
-          outputForBuild(result, () => state.builder.getOutputInfo()),
-        );
-        await this.notifier.notifyBuildComplete(`${targetName} Built`, message, state.target.icon);
-      }
+      const message = BuildStatusManager.formatNotificationMessage(
+        result,
+        outputForBuild(result, () => state.builder.getOutputInfo()),
+      );
+      await this.notifier.notifyBuildComplete(`${targetName} Built`, message, state.target.icon);
     } else if (BuildStatusManager.isFailure(result)) {
-      state.postBuildRunner?.onBuildResult("failure");
-      await this.notifier?.notifyBuildFailed(
+      await this.notifier.notifyBuildFailed(
         `${targetName} Failed`,
         BuildStatusManager.getErrorMessage(result),
         state.target.icon,
@@ -643,16 +613,7 @@ export class Poltergeist {
     }
 
     if (changes.buildSchedulingChanged) {
-      this.buildSchedulingConfig = {
-        parallelization: 2,
-        prioritization: {
-          enabled: true,
-          focusDetectionWindow: 300000,
-          priorityDecayTime: 1800000,
-          buildTimeoutMultiplier: 2.0,
-        },
-        ...newConfig.buildScheduling,
-      };
+      this.buildSchedulingConfig = schedulingConfig(newConfig);
       this.priorityEngine = this.buildSchedulingConfig.prioritization.enabled
         ? new PriorityEngine(this.buildSchedulingConfig, this.logger)
         : undefined;
