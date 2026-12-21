@@ -82,36 +82,7 @@ describe("Poltergeist", () => {
       },
     });
 
-    // Setup builder mock for CLI target
-    const cliBuilder = harness.builderFactory.builders.get("cli");
-    if (cliBuilder) {
-      vi.mocked(cliBuilder.build).mockResolvedValue({
-        status: "success",
-        targetName: "cli",
-        timestamp: new Date().toISOString(),
-        duration: 1234,
-      });
-      vi.mocked(cliBuilder.getOutputInfo).mockReturnValue("/dist/cli");
-    }
-
-    // Enable notifications in the mock notifier for these tests
-    if (harness.deps.notifier) {
-      harness.deps.notifier.config.enabled = true;
-      harness.deps.notifier.config.buildSuccess = true;
-      harness.deps.notifier.config.buildFailed = true;
-    }
-
-    // Install fresh spies and ensure Poltergeist uses the same notifier instance
-    const notifier = harness.deps.notifier as any;
-    notifier.notifyBuildComplete = vi.fn().mockResolvedValue(undefined);
-    notifier.notifyBuildFailed = vi.fn().mockResolvedValue(undefined);
-
     poltergeist = new Poltergeist(harness.config, "/test/project", harness.logger, harness.deps);
-    // Replace internal notifier refs so coordinator shares the spy
-    (poltergeist as any).notifier = notifier;
-    (poltergeist as any).sharedNotifier = notifier;
-    // Force coordinator to rebuild with the spy
-    (poltergeist as any).refreshBuildCoordinator();
   });
 
   afterEach(() => {
@@ -360,10 +331,9 @@ describe("Poltergeist", () => {
     beforeEach(async () => {
       vi.useFakeTimers();
       await poltergeist.start();
-      // Align mock reference with notifier instance used inside Poltergeist
-      const notifier = harness.deps.notifier as any;
-      notifier.notifyBuildComplete = vi.fn().mockResolvedValue(undefined);
-      notifier.notifyBuildFailed = vi.fn().mockResolvedValue(undefined);
+      vi.mocked(harness.deps.notifier.notifyBuildComplete).mockClear();
+      vi.mocked(harness.deps.notifier.notifyBuildFailed).mockClear();
+      await vi.advanceTimersByTimeAsync(1);
     });
 
     afterEach(() => {
@@ -387,7 +357,7 @@ describe("Poltergeist", () => {
 
       // Check that build was called and notifyBuildComplete was called
       expect(cliBuilder?.build).toHaveBeenCalled();
-      expect(harness.deps.notifier?.notifyBuildComplete).toHaveBeenCalled();
+      expect(harness.deps.notifier?.notifyBuildComplete).toHaveBeenCalledTimes(1);
 
       // Get the actual call and verify it matches expected pattern
       const call = vi

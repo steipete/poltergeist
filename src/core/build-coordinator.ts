@@ -23,9 +23,7 @@ export class BuildCoordinator {
   private readonly projectRoot: string;
   private readonly logger: Logger;
   private readonly stateManager: IStateManager;
-  private readonly notifier?: BuildNotifier;
-  private readonly depsNotifier?: BuildNotifier;
-  private readonly fallbackNotifier?: BuildNotifier;
+  private readonly notifiers = new Set<BuildNotifier>();
   private readonly lastNotified: Map<string, string> = new Map();
 
   constructor({
@@ -39,9 +37,9 @@ export class BuildCoordinator {
     this.projectRoot = projectRoot;
     this.logger = logger;
     this.stateManager = stateManager;
-    this.notifier = notifier;
-    this.depsNotifier = depsNotifier;
-    this.fallbackNotifier = fallbackNotifier;
+    for (const recipient of [notifier, depsNotifier, fallbackNotifier]) {
+      if (recipient) this.notifiers.add(recipient);
+    }
   }
 
   public async performInitialBuilds(targetStates: Map<string, TargetState>): Promise<void> {
@@ -116,27 +114,22 @@ export class BuildCoordinator {
         state.postBuildRunner?.onBuildResult("failure");
       }
 
-      const primaryNotifier = this.notifier ?? this.depsNotifier ?? this.fallbackNotifier;
-      const notifierSet = new Set(
-        [primaryNotifier, this.depsNotifier, this.fallbackNotifier].filter(
-          Boolean,
-        ) as BuildNotifier[],
-      );
-
-      if (notifierSet.size > 0) {
-        const dedupeKey = `${status.status}:${BuildStatusManager.getErrorMessage(status) ?? status.timestamp}`;
+      if (this.notifiers.size > 0) {
+        const dedupeKey = BuildStatusManager.isFailure(status)
+          ? `failure:${BuildStatusManager.getErrorMessage(status)}`
+          : `${status.status}:${status.timestamp}`;
         if (this.lastNotified.get(targetName) === dedupeKey) {
           return;
         }
         if (BuildStatusManager.isSuccess(status)) {
           const outputInfo = outputForBuild(status, () => state.builder.getOutputInfo());
           const message = BuildStatusManager.formatNotificationMessage(status, outputInfo);
-          for (const notifier of notifierSet) {
+          for (const notifier of this.notifiers) {
             await notifier.notifyBuildComplete(`${targetName} Built`, message, state.target.icon);
           }
         } else if (BuildStatusManager.isFailure(status)) {
           const errorMessage = BuildStatusManager.getErrorMessage(status);
-          for (const notifier of notifierSet) {
+          for (const notifier of this.notifiers) {
             await notifier.notifyBuildFailed(
               `${targetName} Failed`,
               errorMessage,
@@ -161,14 +154,9 @@ export class BuildCoordinator {
       state.lastBuild = failureStatus;
       await this.stateManager.updateBuildStatus(targetName, failureStatus);
 
-      const notifierSet = new Set(
-        [this.notifier, this.depsNotifier, this.fallbackNotifier].filter(
-          Boolean,
-        ) as BuildNotifier[],
-      );
       const dedupeKey = `failure:${notifyMessage}`;
       if (this.lastNotified.get(targetName) !== dedupeKey) {
-        for (const notifier of notifierSet) {
+        for (const notifier of this.notifiers) {
           await notifier.notifyBuildFailed(`${targetName} Error`, notifyMessage, state.target.icon);
         }
         this.lastNotified.set(targetName, dedupeKey);

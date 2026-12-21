@@ -7,6 +7,7 @@ import type { Target } from "../types.js";
 import { FileSystemUtils } from "../utils/filesystem.js";
 import { poltergeistMessage } from "../utils/ghost.js";
 import { type LaunchInfo, LaunchPreparationError, prepareLaunchInfo } from "../utils/launch.js";
+import { prepareTargetLaunch, reportLaunchError } from "./execution.js";
 import { getStateFile } from "./build-status.js";
 
 interface WatchModeContext {
@@ -42,32 +43,8 @@ export async function runWithWatchMode({
     );
   }
 
-  let launchInfo: LaunchInfo;
-  try {
-    launchInfo = prepareLaunchInfo(target, projectRoot, args);
-  } catch (error) {
-    if (error instanceof LaunchPreparationError) {
-      if (error.code === "NO_OUTPUT_PATH") {
-        console.error(
-          chalk.red(
-            poltergeistMessage(
-              "error",
-              `Target '${error.targetName}' does not have an output path`,
-            ),
-          ),
-        );
-      } else {
-        console.error(
-          chalk.red(
-            poltergeistMessage("error", `Binary not found: ${error.binaryPath ?? "<unknown>"}`),
-          ),
-        );
-        console.error(chalk.yellow("   Try running: poltergeist start"));
-      }
-      process.exit(1);
-    }
-    throw error;
-  }
+  const initialLaunch = prepareTargetLaunch(target, projectRoot, args);
+  if (!initialLaunch) process.exit(1);
 
   console.log(
     chalk.cyan(
@@ -99,7 +76,7 @@ export async function runWithWatchMode({
   let pendingRestart = false;
   let restartTimer: NodeJS.Timeout | null = null;
 
-  const startChild = (reason: string) => {
+  const startChild = (reason: string, launchInfo: LaunchInfo) => {
     try {
       if (options.verbose) {
         console.log(chalk.gray(`👻 [Poltergeist] Launching process (${reason})`));
@@ -127,18 +104,7 @@ export async function runWithWatchMode({
       });
 
       currentChild.on("error", (error: Error) => {
-        console.error(chalk.red(poltergeistMessage("error", `Failed to execute ${target.name}:`)));
-        console.error(chalk.red(`   ${error.message}`));
-        if (error.message.includes("ENOENT")) {
-          console.error(chalk.yellow("   Tips:"));
-          console.error("   • Check if the binary exists and is executable");
-          console.error("   • Try running: poltergeist start");
-          console.error("   • Verify the output path in your configuration");
-        } else if (error.message.includes("EACCES")) {
-          console.error(chalk.yellow("   Permission denied:"));
-          console.error(`   • Run: chmod +x ${launchInfo.binaryPath}`);
-          console.error("   • Check file permissions");
-        }
+        reportLaunchError(target.name, launchInfo.binaryPath, error);
       });
     } catch (error) {
       console.error(
@@ -190,8 +156,7 @@ export async function runWithWatchMode({
     try {
       const refreshedLaunchInfo = prepareLaunchInfo(target, projectRoot, args);
       await stopChild(options.restartSignal);
-      launchInfo = refreshedLaunchInfo;
-      startChild("rebuild");
+      startChild("rebuild", refreshedLaunchInfo);
     } catch (error) {
       if (error instanceof LaunchPreparationError) {
         if (error.code === "BINARY_NOT_FOUND") {
@@ -293,7 +258,7 @@ export async function runWithWatchMode({
     console.log(chalk.gray(`👻 [Poltergeist] Watching state file: ${stateFilePath}`));
   }
 
-  startChild("initial");
+  startChild("initial", initialLaunch);
 
   await new Promise<void>(() => {
     // Keep process alive; cleanup will exit explicitly.

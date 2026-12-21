@@ -37,27 +37,17 @@ export function prepareLaunchInfo(target: Target, projectRoot: string, args: str
     throw new LaunchPreparationError("BINARY_NOT_FOUND", target.name, binaryPath);
   }
 
-  const ext = binaryPath.toLowerCase();
-  let command: string;
-  let commandArgs: string[];
+  return launchInfoForPath(binaryPath, args);
+}
 
-  if (ext.endsWith(".js") || ext.endsWith(".mjs") || ext.endsWith(".cjs")) {
-    command = "node";
-    commandArgs = [binaryPath, ...args];
-  } else if (ext.endsWith(".py")) {
-    command = "python";
-    commandArgs = [binaryPath, ...args];
-  } else if (ext.endsWith(".sh")) {
-    command = "sh";
-    commandArgs = [binaryPath, ...args];
-  } else {
-    command = binaryPath;
-    commandArgs = args;
-  }
+export function launchInfoForPath(binaryPath: string, args: string[]): LaunchInfo {
+  const lower = binaryPath.toLowerCase();
+  let interpreter: string | undefined;
+  if (/\.(?:c|m)?js$/.test(lower)) interpreter = "node";
+  else if (lower.endsWith(".py")) interpreter = "python";
+  else if (lower.endsWith(".sh")) interpreter = "sh";
 
-  return {
-    command,
-    commandArgs,
-    binaryPath,
-  };
+  return interpreter
+    ? { command: interpreter, commandArgs: [binaryPath, ...args], binaryPath }
+    : { command: binaryPath, commandArgs: args, binaryPath };
 }

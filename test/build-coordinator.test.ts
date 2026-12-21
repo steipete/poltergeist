@@ -51,6 +51,28 @@ function createSuccessState(target: Target): TargetState {
 }
 
 describe("BuildCoordinator", () => {
+  it("delivers subsequent successes with a new build timestamp", async () => {
+    const target = createTestConfig().targets[0];
+    const state = createSuccessState(target);
+    const states = new Map([[target.name, state]]);
+    const notifier = createMockDependencies().notifier;
+    const coordinator = new BuildCoordinator({
+      projectRoot: "/project",
+      logger: createMockLogger(),
+      stateManager: createMockStateManager(),
+      notifier,
+    });
+    for (const time of [0, 1]) {
+      vi.mocked(state.builder.build).mockResolvedValueOnce({
+        targetName: target.name,
+        status: "success",
+        timestamp: new Date(time).toISOString(),
+      });
+      await coordinator.buildTarget(target.name, states);
+    }
+    expect(notifier?.notifyBuildComplete).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["success", "failure", "throw"] as const)(
     "notifies each distinct recipient once for %s, retaining repeated-result deduplication",
     async (outcome) => {

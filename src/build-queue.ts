@@ -131,10 +131,6 @@ export class IntelligentBuildQueue {
    * Queue a build without running change-detection (used for initial builds).
    */
   public async queueTargetBuild(target: Target, reason: string = "manual"): Promise<void> {
-    if (process.env.VITEST && reason === "initial-build") {
-      // In test environments we run direct builds for determinism; skip queue execution.
-      return;
-    }
     await this.scheduleTargetBuild(target, [reason]);
     this.processQueue();
   }

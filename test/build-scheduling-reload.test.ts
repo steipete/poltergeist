@@ -15,7 +15,9 @@ vi.mock("../src/build-queue.js", () => {
     getPriorityInfo,
   };
 
-  const ctor = vi.fn().mockImplementation(() => instance);
+  const ctor = vi.fn(function () {
+    return instance;
+  });
 
   return { IntelligentBuildQueue: ctor };
 });

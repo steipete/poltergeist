@@ -48,7 +48,7 @@ Changes to the selected configuration file reload while the daemon is running, i
 
 Watch patterns support brace alternatives, including empty alternatives: `src/{nested/,}*.ts` watches both `src/nested/*.ts` and `src/*.ts`. Escape literal commas or braces with a backslash (written as `\\` inside JSON strings). Empty expansions are ignored.
 
-Build notifications stay local to each Poltergeist instance. Each distinct notifier receives a result once, including when a build throws an error; repeated identical results are suppressed.
+When startup waits for initial builds, it tracks each queued target from the start. Even an immediately completed build counts toward readiness, and a failed build rejects startup. Each distinct notifier receives the result once.
 
 ## Daemon and build commands
 
@@ -66,7 +66,7 @@ Build notifications stay local to each Poltergeist instance. Each distinct notif
 
 ## Fresh execution with `polter`
 
-Run an executable target through `polter` instead of invoking its output directly. JavaScript outputs (`.js`, `.mjs`, and `.cjs`) run through Node.js and do not need executable permissions:
+Run an executable target through `polter` instead of invoking its output directly. JavaScript outputs (`.js`, `.mjs`, and `.cjs`) run through Node.js and do not need executable permissions. This also applies when a target is missing and `polter` falls back to a local file such as `polter demo.cjs`.
 
 ```sh
 polter app -- --help

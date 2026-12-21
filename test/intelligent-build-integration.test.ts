@@ -20,6 +20,7 @@ describe("Intelligent Build Integration", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     if (poltergeist) {
       await poltergeist.stop();
     }
@@ -398,7 +399,7 @@ describe("Intelligent Build Integration", () => {
 
   describe("Status Reporting with Queue Information", () => {
     it("should include build queue status in overall status", async () => {
-      process.env.ENABLE_QUEUE_FOR_TESTS = "1";
+      vi.stubEnv("ENABLE_QUEUE_FOR_TESTS", "1");
       const config: PoltergeistConfig = {
         version: "1.0",
         projectType: "rust",
@@ -527,6 +528,7 @@ describe("Intelligent Build Integration", () => {
 
   describe("Error Handling and Edge Cases", () => {
     it("should handle build failures gracefully with queue system", async () => {
+      vi.stubEnv("ENABLE_QUEUE_FOR_TESTS", "1");
       const config: PoltergeistConfig = {
         version: "1.0",
         projectType: "node",
@@ -578,18 +580,13 @@ describe("Intelligent Build Integration", () => {
 
       poltergeist = new Poltergeist(config, "/test/project", harness.logger, harness.deps);
 
-      await poltergeist.start();
-
+      await poltergeist.start(undefined, { waitForInitialBuilds: false });
       simulateFileChange(harness.watchmanClient, ["src/app.ts"]);
-
       await waitForAsync(200);
 
-      // Should handle failure without crashing
       const failingBuilder = harness.builderFactory.builders.get("failing-app");
-      expect(failingBuilder?.build).toHaveBeenCalled();
-
-      const status = await poltergeist.getStatus();
-      expect(status).toBeDefined();
+      expect(failingBuilder?.build).toHaveBeenCalledTimes(1);
+      expect(harness.deps.notifier?.notifyBuildFailed).toHaveBeenCalledTimes(1);
     });
 
     it("should handle rapid file changes efficiently", async () => {
