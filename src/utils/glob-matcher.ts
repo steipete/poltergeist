@@ -102,6 +102,12 @@ function globToRegex(glob: string): RegExp {
       continue;
     }
 
+    if (char === "\\" && nextChar && "\\{}[]*?()!".includes(nextChar)) {
+      pattern += escapeRegExp(nextChar);
+      i++;
+      continue;
+    }
+
     switch (char) {
       case "*":
         if (nextChar === "*") {

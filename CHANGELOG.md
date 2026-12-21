@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Keep every requested CMake source directory under watch when paths vary in more than one segment or contain punctuation.
 - Prevent CLI commands from truncating project files named `debug`, `info`, `warn`, or `error`. Bun console loggers now honor individual log levels and accept messages immediately.
 
 - Show the current pause flag in the terminal panel so pressing `r` resumes builds after `p` even when the daemon runs separately.

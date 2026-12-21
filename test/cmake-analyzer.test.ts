@@ -3,7 +3,7 @@ import * as path from "path";
 import { dirname } from "path";
 import { fileURLToPath } from "url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CMakeAnalyzer } from "../src/utils/cmake-analyzer.js";
+import { CMakeProjectAnalyzer } from "../src/utils/cmake-analyzer.js";
 import { queryBuildSystem } from "../src/utils/cmake-build-query.js";
 import { parseCMakeFiles } from "../src/utils/cmake-parser.js";
 import { isPatternRedundant, optimizeWatchPatterns } from "../src/utils/cmake-patterns.js";
@@ -11,14 +11,14 @@ import { isPatternRedundant, optimizeWatchPatterns } from "../src/utils/cmake-pa
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-describe("CMakeAnalyzer", () => {
-  let analyzer: CMakeAnalyzer;
+describe("CMakeProjectAnalyzer", () => {
+  let analyzer: CMakeProjectAnalyzer;
   let testDir: string;
 
   beforeEach(() => {
     testDir = path.join(__dirname, "test-cmake-project");
     fs.mkdirSync(testDir, { recursive: true });
-    analyzer = new CMakeAnalyzer(testDir, undefined, { parseCMakeFiles, queryBuildSystem });
+    analyzer = new CMakeProjectAnalyzer(testDir, undefined, { parseCMakeFiles, queryBuildSystem });
   });
 
   afterEach(() => {

@@ -22,6 +22,8 @@ poltergeist init --cmake --cmake-no-configure
 
 The second form skips automatic configuration. Use it with `--dry-run` to preview the configuration without creating a build directory. The initializer accepts `--preset` and `--build-dir` but does not use them to select a build tree. Review the generated targets before building.
 
+When the initializer groups CMake watch patterns, it combines directories only where a single path segment varies. For example, sources in `src/core`, `src/ui` and `test/core` stay covered without adding `test/ui`. Directory names such as `src/codec{old,new}` are treated literally.
+
 ## Minimal configuration
 
 An executable target identifies its build command, output and watched files.

@@ -3,9 +3,9 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 import type { CMakeTarget } from "../src/utils/cmake-analyzer.js";
-import { CMakeAnalyzer } from "../src/utils/cmake-analyzer.js";
+import { CMakeProjectAnalyzer } from "../src/utils/cmake-analyzer.js";
 
-describe("CMakeAnalyzer integration (stubbed deps)", () => {
+describe("CMakeProjectAnalyzer integration (stubbed deps)", () => {
   const projectRoot = mkdtempSync(join(tmpdir(), "cmake-analyzer-integration-"));
   writeFileSync(join(projectRoot, "CMakeLists.txt"), "# dummy");
   writeFileSync(join(projectRoot, "main.cpp"), "// cpp");
@@ -48,7 +48,7 @@ describe("CMakeAnalyzer integration (stubbed deps)", () => {
   });
 
   it("merges parsed and build targets preferring build info", async () => {
-    const analyzer = new CMakeAnalyzer(projectRoot, undefined, {
+    const analyzer = new CMakeProjectAnalyzer(projectRoot, undefined, {
       parseCMakeFiles: parseStub,
       queryBuildSystem: queryStub,
     });
@@ -67,7 +67,7 @@ describe("CMakeAnalyzer integration (stubbed deps)", () => {
   });
 
   it("returns stubbed errors from build query", async () => {
-    const analyzer = new CMakeAnalyzer(projectRoot, undefined, {
+    const analyzer = new CMakeProjectAnalyzer(projectRoot, undefined, {
       parseCMakeFiles: parseStub,
       queryBuildSystem: async () => ({
         targets: [],
