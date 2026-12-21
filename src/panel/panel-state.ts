@@ -43,17 +43,10 @@ export const getSelectedChannel = (
 };
 
 export const getSummaryModes = (snapshot: PanelSnapshot): SummaryModeOption[] => {
-  const modes: SummaryModeOption[] = [];
-  if (hasAiSummary(snapshot)) {
-    modes.push({ key: "ai", label: "AI", type: "ai", hasData: true });
-  } else {
-    modes.push({ key: "ai", label: "AI", type: "ai", hasData: false });
-  }
-  if (hasDirtySummary(snapshot)) {
-    modes.push({ key: "git", label: "Git", type: "git", hasData: true });
-  } else {
-    modes.push({ key: "git", label: "Git", type: "git", hasData: false });
-  }
+  const modes: SummaryModeOption[] = [
+    { key: "ai", label: "AI", type: "ai", hasData: hasAiSummary(snapshot) },
+    { key: "git", label: "Git", type: "git", hasData: hasDirtySummary(snapshot) },
+  ];
   for (const summary of getSummarySummaries(snapshot)) {
     modes.push({
       key: `custom:${summary.label}`,

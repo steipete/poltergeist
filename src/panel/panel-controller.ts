@@ -1,7 +1,7 @@
 import { EventEmitter } from "events";
 import { existsSync, mkdirSync } from "fs";
 import type { StatusObject } from "../status/types.js";
-import type { StatusScriptConfig, SummaryScriptConfig } from "../types.js";
+import type { StatusScriptConfig, SummaryScriptConfig, Target } from "../types.js";
 import { ConfigurationManager } from "../utils/config-manager.js";
 import { FileSystemUtils } from "../utils/filesystem.js";
 import { normalizeLogChannels } from "../utils/log-channels.js";
@@ -19,6 +19,7 @@ import type {
   PanelStatusScriptResult,
   PanelSummaryScriptResult,
   ScriptEvent,
+  TargetPanelEntry,
 } from "./types.js";
 
 interface UpdateEvent {
@@ -28,6 +29,20 @@ interface UpdateEvent {
 type UpdateListener = (snapshot: PanelSnapshot) => void;
 type LogListener = () => void;
 type ScriptEventListener = (event: ScriptEvent) => void;
+
+function panelTarget(
+  target: Target,
+  status: StatusObject = { status: "unknown" },
+): TargetPanelEntry {
+  return {
+    name: target.name,
+    status,
+    targetType: target.type,
+    enabled: target.enabled,
+    group: target.group,
+    logChannels: normalizeLogChannels(target.logChannels),
+  };
+}
 
 export class StatusPanelController {
   private snapshot: PanelSnapshot;
@@ -47,34 +62,27 @@ export class StatusPanelController {
   private disposed = false;
   private readonly gitPollMs: number;
   private readonly statusPollMs: number;
-  private scriptCache: Map<string, CachedStatusScript>;
-  private summaryScriptCache: Map<string, CachedSummaryScript>;
+  private readonly scriptCache = new Map<string, PanelStatusScriptResult>();
+  private readonly summaryScriptCache = new Map<string, PanelSummaryScriptResult>();
   protected readonly gitSummaryMode: "list" | "ai";
   private readonly profileEnabled: boolean;
 
   constructor(private readonly options: PanelControllerOptions) {
     this.stateDir = FileSystemUtils.getStateDirectory();
-    this.stateFileMap = new Map(
-      options.config.targets.map((target) => [
-        FileSystemUtils.generateStateFileName(options.projectRoot, target.name),
-        target.name,
-      ]),
-    );
+    this.stateFileMap = this.indexStateFiles();
     const envGitMode = (process.env.POLTERGEIST_GIT_MODE ?? "").toLowerCase();
     const defaultGitMode: "ai" | "list" = envGitMode === "list" ? "list" : "ai";
     this.gitSummaryMode = options.gitSummaryMode ?? defaultGitMode;
+    this.gitPollMs = options.gitPollIntervalMs ?? 5000;
     this.gitCollector = new GitMetricsCollector({
-      throttleMs: options.gitPollIntervalMs ?? 5000,
+      throttleMs: this.gitPollMs,
       summaryMode: this.gitSummaryMode,
       logger: options.logger,
     });
     this.logReader =
       options.logReader ??
       new LogTailReader(options.projectRoot, { maxLines: 200, config: options.config });
-    this.gitPollMs = options.gitPollIntervalMs ?? 5000;
     this.statusPollMs = options.statusPollIntervalMs ?? 2000;
-    this.scriptCache = new Map();
-    this.summaryScriptCache = new Map();
     this.profileEnabled = process.env.POLTERGEIST_PANEL_PROFILE === "1";
     const sinks: Array<(e: ScriptEvent) => void> = [];
     if (process.env.POLTERGEIST_SCRIPT_EVENT_LOG === "1") {
@@ -111,40 +119,20 @@ export class StatusPanelController {
         }
       };
     }
-    if (options.config.statusScripts?.length) {
-      this.options.logger.debug(
-        `[Panel] Loaded ${options.config.statusScripts.length} status script(s)`,
+    for (const [kind, scripts] of [
+      ["status", options.config.statusScripts],
+      ["summary", options.config.summaryScripts],
+    ] as const) {
+      options.logger.debug(
+        scripts?.length
+          ? `[Panel] Loaded ${scripts.length} ${kind} script(s)`
+          : `[Panel] No ${kind} scripts configured`,
       );
-    } else {
-      this.options.logger.debug("[Panel] No status scripts configured");
     }
-    if (options.config.summaryScripts?.length) {
-      this.options.logger.debug(
-        `[Panel] Loaded ${options.config.summaryScripts.length} summary script(s)`,
-      );
-    } else {
-      this.options.logger.debug("[Panel] No summary scripts configured");
-    }
-
+    const targets = options.config.targets.map((target) => panelTarget(target));
     this.snapshot = {
-      targets: options.config.targets.map((target) => ({
-        name: target.name,
-        status: { status: "unknown" },
-        targetType: target.type,
-        enabled: target.enabled,
-        group: target.group,
-        // Normalize upfront so downstream UI can safely index into channels without re-validating.
-        logChannels: normalizeLogChannels(target.logChannels),
-      })),
-      summary: {
-        totalTargets: options.config.targets.length,
-        building: 0,
-        failures: 0,
-        targetFailures: 0,
-        scriptFailures: 0,
-        running: 0,
-        activeDaemons: [],
-      },
+      targets,
+      summary: computeSummary(targets),
       git: this.gitCollector.getCached(options.projectRoot) ?? {
         dirtyFiles: 0,
         dirtyFileNames: [],
@@ -166,12 +154,14 @@ export class StatusPanelController {
     };
   }
 
-  // Wrapper for easier spying in tests.
-  protected runStatusScript(
-    scriptConfig: StatusScriptConfig,
-    projectRoot: string,
-  ): Promise<PanelStatusScriptResult> {
-    return runStatusScript(scriptConfig, projectRoot);
+  private indexStateFiles(): Map<string, string> {
+    const { config, projectRoot } = this.options;
+    return new Map(
+      config.targets.map(({ name }) => [
+        FileSystemUtils.generateStateFileName(projectRoot, name),
+        name,
+      ]),
+    );
   }
 
   public getSnapshot(): PanelSnapshot {
@@ -308,16 +298,11 @@ export class StatusPanelController {
       try {
         const nextConfig = await ConfigurationManager.loadConfigFromPath(configPath);
         this.options.config = nextConfig;
-        this.stateFileMap = new Map(
-          nextConfig.targets.map((target) => [
-            FileSystemUtils.generateStateFileName(this.options.projectRoot, target.name),
-            target.name,
-          ]),
-        );
+        this.stateFileMap = this.indexStateFiles();
         const nextStatusKeys = new Set(
           (nextConfig.statusScripts ?? []).map((script) => this.getScriptCacheKey(script)),
         );
-        for (const key of Array.from(this.scriptCache.keys())) {
+        for (const key of this.scriptCache.keys()) {
           if (!nextStatusKeys.has(key)) {
             this.scriptCache.delete(key);
           }
@@ -325,25 +310,16 @@ export class StatusPanelController {
         const nextSummaryKeys = new Set(
           (nextConfig.summaryScripts ?? []).map((script) => this.getSummaryCacheKey(script)),
         );
-        for (const key of Array.from(this.summaryScriptCache.keys())) {
+        for (const key of this.summaryScriptCache.keys()) {
           if (!nextSummaryKeys.has(key)) {
             this.summaryScriptCache.delete(key);
           }
         }
 
-        const currentByName = new Map(this.snapshot.targets.map((t) => [t.name, t]));
-        const targets = nextConfig.targets.map((target) => {
-          const existing = currentByName.get(target.name);
-          return {
-            name: target.name,
-            status: existing?.status ?? { status: "unknown" },
-            targetType: target.type,
-            enabled: target.enabled,
-            group: target.group,
-            logChannels: normalizeLogChannels(target.logChannels),
-          };
-        });
-
+        const statuses = new Map(this.snapshot.targets.map(({ name, status }) => [name, status]));
+        const targets = nextConfig.targets.map((target) =>
+          panelTarget(target, statuses.get(target.name)),
+        );
         const targetDiff = diffTargets(this.snapshot.targets, nextConfig.targets);
         if (targetDiff.added.length || targetDiff.removed.length) {
           const added = targetDiff.added.length ? `added: ${targetDiff.added.join(", ")}` : "";
@@ -396,20 +372,11 @@ export class StatusPanelController {
 
     this.refreshing = (async () => {
       const totalStart = Date.now();
-      const fetchStart = totalStart;
       const statusMap = await this.options.fetchStatus();
-      const fetchMs = Date.now() - fetchStart;
-
-      const targets = this.options.config.targets.map((target) => ({
-        name: target.name,
-        status: (statusMap[target.name] as StatusObject) || { status: "unknown" },
-        targetType: target.type,
-        enabled: target.enabled,
-        group: target.group,
-        // Preserve log channels so the panel keeps per-target log routing after refresh.
-        logChannels: normalizeLogChannels(target.logChannels),
-      }));
-
+      const fetchMs = Date.now() - totalStart;
+      const targets = this.options.config.targets.map((target) =>
+        panelTarget(target, (statusMap[target.name] as StatusObject) || undefined),
+      );
       const summary = computeSummary(targets, {
         scriptFailures: this.snapshot.summary.scriptFailures ?? 0,
       });
@@ -484,41 +451,31 @@ export class StatusPanelController {
       const totalStart = Date.now();
       const configs = this.options.config.statusScripts ?? [];
       const now = Date.now();
-
-      // Emit cached results immediately so the panel shows something while scripts rerun.
-      const cachedResults: PanelStatusScriptResult[] = [];
-      for (const scriptConfig of configs) {
+      const scripts = configs.map((scriptConfig) => {
         const cacheKey = this.getScriptCacheKey(scriptConfig);
-        const cache = this.scriptCache.get(cacheKey);
-        const cooldownMs = (scriptConfig.cooldownSeconds ?? 60) * 1000;
-        if (!force && cache && now - cache.lastRun < cooldownMs) {
-          cachedResults.push(cache.result);
-        }
-      }
-      if (cachedResults.length > 0) {
+        const result = this.scriptCache.get(cacheKey);
+        const fresh =
+          !force && result && now - result.lastRun < (scriptConfig.cooldownSeconds ?? 60) * 1000;
+        return { scriptConfig, cacheKey, cachedResult: fresh ? result : undefined };
+      });
+      const cached = scripts.flatMap(({ cachedResult }) => (cachedResult ? [cachedResult] : []));
+      if (cached.length > 0) {
         this.snapshot = {
           ...this.snapshot,
-          statusScripts: cachedResults,
+          statusScripts: cached,
           lastUpdated: Date.now(),
         };
         this.emitSnapshot();
       }
 
-      // Run scripts in parallel and update incrementally.
       let scriptFailures = 0;
-      const jobs = configs.map(async (scriptConfig) => {
-        const cacheKey = this.getScriptCacheKey(scriptConfig);
-        const cache = this.scriptCache.get(cacheKey);
-        const cooldownMs = (scriptConfig.cooldownSeconds ?? 60) * 1000;
-        if (!force && cache && now - cache.lastRun < cooldownMs) {
-          if ((cache.result.exitCode ?? 0) !== 0) {
-            scriptFailures += 1;
-          }
-          return cache.result;
+      const jobs = scripts.map(async ({ scriptConfig, cacheKey, cachedResult }) => {
+        if (cachedResult) {
+          if ((cachedResult.exitCode ?? 0) !== 0) scriptFailures += 1;
+          return;
         }
-
         const scriptStart = Date.now();
-        const result = await this.runStatusScript(scriptConfig, this.options.projectRoot);
+        const result = await runStatusScript(scriptConfig, this.options.projectRoot);
         const scriptMs = Date.now() - scriptStart;
         if ((result.exitCode ?? 0) !== 0) {
           scriptFailures += 1;
@@ -539,7 +496,7 @@ export class StatusPanelController {
             `[PanelProfile] script ${scriptConfig.label ?? scriptConfig.command} ran in ${scriptMs}ms (exit ${result.exitCode ?? 0})`,
           );
         }
-        this.scriptCache.set(cacheKey, { lastRun: result.lastRun, result });
+        this.scriptCache.set(cacheKey, result);
 
         const merged = this.mergeScriptResult(result);
         this.snapshot = {
@@ -549,7 +506,6 @@ export class StatusPanelController {
           lastUpdated: Date.now(),
         };
         this.emitSnapshot();
-        return result;
       });
 
       await Promise.allSettled(jobs);
@@ -565,9 +521,8 @@ export class StatusPanelController {
       })
       .finally(() => {
         if (this.pendingStatusScripts) {
-          const rerunForce = this.pendingStatusScripts;
           this.pendingStatusScripts = false;
-          void this.refreshStatusScripts(rerunForce);
+          void this.refreshStatusScripts(true);
         }
       });
 
@@ -588,17 +543,14 @@ export class StatusPanelController {
       const totalStart = Date.now();
       const configs = this.options.config.summaryScripts ?? [];
       const now = Date.now();
-
-      const cached: PanelSummaryScriptResult[] = [];
-      for (const scriptConfig of configs) {
+      const scripts = configs.map((scriptConfig) => {
         const cacheKey = this.getSummaryCacheKey(scriptConfig);
-        const cache = this.summaryScriptCache.get(cacheKey);
-        const refreshMs = (scriptConfig.refreshSeconds ?? 1800) * 1000;
-        if (!force && cache && now - cache.lastRun < refreshMs) {
-          cached.push(cache.result);
-        }
-      }
-
+        const result = this.summaryScriptCache.get(cacheKey);
+        const fresh =
+          !force && result && now - result.lastRun < (scriptConfig.refreshSeconds ?? 1800) * 1000;
+        return { scriptConfig, cacheKey, cachedResult: fresh ? result : undefined };
+      });
+      const cached = scripts.flatMap(({ cachedResult }) => (cachedResult ? [cachedResult] : []));
       if (cached.length > 0) {
         this.snapshot = {
           ...this.snapshot,
@@ -609,14 +561,10 @@ export class StatusPanelController {
         this.emitter.emit("log-update");
       }
 
-      const jobs = configs.map(async (scriptConfig) => {
-        const cacheKey = this.getSummaryCacheKey(scriptConfig);
-        const cache = this.summaryScriptCache.get(cacheKey);
-        const refreshMs = (scriptConfig.refreshSeconds ?? 1800) * 1000;
-        if (!force && cache && now - cache.lastRun < refreshMs) {
-          return cache.result;
+      const jobs = scripts.map(async ({ scriptConfig, cacheKey, cachedResult }) => {
+        if (cachedResult) {
+          return;
         }
-
         const scriptStart = Date.now();
         const result = await runSummaryScript(scriptConfig, this.options.projectRoot);
         const scriptMs = Date.now() - scriptStart;
@@ -638,7 +586,7 @@ export class StatusPanelController {
           });
         }
 
-        this.summaryScriptCache.set(cacheKey, { lastRun: result.lastRun, result });
+        this.summaryScriptCache.set(cacheKey, result);
         const merged = this.mergeSummaryResult(result);
         this.snapshot = {
           ...this.snapshot,
@@ -647,7 +595,6 @@ export class StatusPanelController {
         };
         this.emitSnapshot();
         this.emitter.emit("log-update");
-        return result;
       });
 
       await Promise.allSettled(jobs);
@@ -663,9 +610,8 @@ export class StatusPanelController {
       })
       .finally(() => {
         if (this.pendingSummaryScripts) {
-          const rerunForce = this.pendingSummaryScripts;
           this.pendingSummaryScripts = false;
-          void this.refreshSummaryScripts(rerunForce);
+          void this.refreshSummaryScripts(true);
         }
       });
 
@@ -705,14 +651,4 @@ export class StatusPanelController {
     this.emitter.emit("script-event", event);
     this.options.scriptEventSink?.(event);
   }
-}
-
-interface CachedStatusScript {
-  lastRun: number;
-  result: PanelStatusScriptResult;
-}
-
-interface CachedSummaryScript {
-  lastRun: number;
-  result: PanelSummaryScriptResult;
 }
