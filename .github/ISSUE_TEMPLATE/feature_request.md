@@ -1,20 +1,15 @@
 ---
 name: Feature request
-about: Suggest an idea for this project
+about: Suggest a change to the build workflow
 title: ''
 labels: enhancement
 assignees: ''
-
 ---
 
-**Is your feature request related to a problem? Please describe.**
-A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
+## What are you trying to do?
 
-**Describe the solution you'd like**
-A clear and concise description of what you want to happen.
+Describe the project, the workflow and where you get stuck today.
 
-**Describe alternatives you've considered**
-A clear and concise description of any alternative solutions or features you've considered.
+## Proposed change
 
-**Additional context**
-Add any other context or screenshots about the feature request here.
+Show how you would use the change. An example command or target configuration helps. Remove any private data.

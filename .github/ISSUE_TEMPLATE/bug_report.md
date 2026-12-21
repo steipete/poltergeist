@@ -1,35 +1,19 @@
 ---
 name: Bug report
-about: Create a report to help us improve
+about: Report unexpected build, CLI, panel or monitor behavior
 title: ''
 labels: bug
 assignees: ''
-
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+## What happened?
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+What did you expect, and what did Poltergeist do instead?
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+## Reproduction
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
+Include the exact commands, files edited and relevant target configuration. Remove secrets and private data from configurations, logs and screenshots.
 
-**Environment (please complete the following information):**
- - OS: [e.g. macOS 14.0, Ubuntu 22.04]
- - Node.js version: [e.g. 20.11.0]
- - Poltergeist version: [e.g. 1.0.0]
+## Environment
 
-**Additional context**
-Add any other context about the problem here.
-
-**Configuration**
-Please share your `poltergeist.config.json` file (remove any sensitive information).
+Include your OS, installation method and the output of `poltergeist --version` and `watchman --version`. For npm installations, include `node --version`. For monitor issues, include the app version.

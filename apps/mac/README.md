@@ -1,33 +1,20 @@
-# Poltergeist Mac Monitor App
+# Poltergeist Monitor for macOS
 
-A native macOS menu bar application that monitors all Poltergeist instances across your projects.
+The menu bar app shows active projects, recent builds, errors and build times. Install the signed app from the [latest release](https://github.com/steipete/poltergeist/releases/latest) on macOS 15 or newer. Start the CLI in a configured project with `poltergeist haunt`, then click the ghost in the menu bar and select a project.
 
-## Overview
+## State discovery
 
-Poltergeist Monitor is a companion app for the Poltergeist build system. It provides a unified view of all running Poltergeist instances, showing build status, errors, and allowing easy management of watched projects.
+The monitor reads files named `{projectName}-{projectHash}-{target}.state`. Each contains the process ID, heartbeat and most recent build result. If projects are missing, compare the directory shown in Settings with the CLI state directory. The CLI defaults to `/tmp/poltergeist` on macOS. Set `POLTERGEIST_STATE_DIR` in both processes to use a custom location.
 
-## Features
+## Development
 
-- **Menu Bar Status**: Shows a ghost icon that turns red when any builds fail
-- **Project Overview**: Lists all projects with active Poltergeist instances
-- **Target Status**: Shows build status for each target (cli, macApp, etc.)
-- **Build Details**: View build times, git hashes, and timestamps
-- **Error Details**: Click on projects to see full error messages
-- **Automatic Updates**: Monitors `/tmp/poltergeist/` for state file changes
-- **Process Monitoring**: Tracks active instances via PID with heartbeat detection
-- **Cleanup Tools**: Right-click to remove inactive projects or clean up stale state files
+Use Xcode 27 and Swift 6. Open `apps/mac/Poltergeist.xcodeproj` and select the Poltergeist scheme. The project uses file system synchronized groups, so new Swift files in `Poltergeist/` appear automatically.
 
-## Requirements
+### Code quality tools
 
-- macOS 15.0+
-- Xcode 27 (CI uses the Apple Silicon `xcode-27` runner)
-- Swift 6.0
+On Apple Silicon, install the same checksum-verified SwiftLint and swift-format versions as CI. Run these commands from the repository root.
 
-## Code Quality Tools
-
-This project uses SwiftLint 0.65.1 and Apple's swift-format 604.0.0 with Swift 6 configurations. On Apple Silicon running macOS 15 or newer, install the same checksum-verified tools as CI and release verification from the repository root:
-
-```bash
+```sh
 bash scripts/install-linters.sh
 export PATH="$PWD/apps/mac/.build/linters:$PATH"
 cd apps/mac
@@ -35,123 +22,12 @@ cd apps/mac
 ./scripts/format.sh --check
 ```
 
-Versions and archive checksums live in `scripts/install-linters.sh`; update them together after checking both lint configurations. SwiftLint comes from its upstream portable release; swift-format comes from Homebrew's dependency-free macOS 15+ arm64 bottle.
+The versions and checksums live in [install-linters.sh](../../scripts/install-linters.sh). Running `./scripts/format.sh` without `--check` rewrites the app sources. Use the [Swift tests](PoltergeistTests/README.md) to verify changes.
 
-### SwiftLint
-- Configuration: `.swiftlint.yml`
-- Runs automatically during build
-- Manual execution: `./scripts/lint.sh`
+## Release signing
 
-### swift-format
-- Configuration: `.swift-format`
-- Runs automatically during Debug builds
-- Manual execution: `./scripts/format.sh`
+The [release workflow](../../.github/workflows/release.yml) builds a universal app with the personal Developer ID Application identity, enables the hardened runtime, notarizes the bundle and staples its ticket. The verification script checks the deployment target of both slices, the bundle identifier, signer and Gatekeeper acceptance.
 
-### Combined Check
-Run both tools together:
-```bash
-./scripts/check.sh
-```
+The workflow uses `MACOS_DEVELOPER_ID_P12` and `MACOS_DEVELOPER_ID_P12_PASSWORD` for the Developer ID certificate and private key. Notarization uses the App Store Connect credentials `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` and `APPLE_API_PRIVATE_KEY`. See [verify-release.sh](scripts/verify-release.sh) for the exact identity and designated requirement.
 
-### Swift 6 Configuration
-The project is configured for Swift 6 with:
-- **Swift Version**: 6.0
-- **Actor Isolation**: MainActor (default)
-- **Strict Concurrency**: Complete
-- **Upcoming Features**: Member import visibility
-
-## Building
-
-### Using Xcode
-1. Open `Poltergeist.xcodeproj` in Xcode
-2. Select the Poltergeist scheme
-3. Build and run (⌘R)
-
-### Using Command Line
-```bash
-# Build debug version
-make build
-
-# Build release version
-make release
-
-# Create distribution DMG
-make distribute
-
-# Clean build artifacts
-make clean
-
-# Run the app
-make run
-```
-
-### Using Build Scripts
-```bash
-# Build release archive
-./build.sh
-
-# Create notarized DMG for distribution
-./distribute.sh
-```
-
-### Release Signing
-
-Tag builds use `scripts/build-release.sh` to replace Xcode's linker ad-hoc signature with the personal Developer ID Application identity for team `Y5PE65HELJ`. The script seals the complete app bundle, enables the hardened runtime, and rejects any other signer or bundle identifier.
-
-GitHub Actions requires these repository secrets:
-
-- `MACOS_DEVELOPER_ID_P12`: base64-encoded PKCS#12 export containing `Developer ID Application: Peter Steinberger (Y5PE65HELJ)` and its private key.
-- `MACOS_DEVELOPER_ID_P12_PASSWORD`: password for that PKCS#12 export.
-- `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, and `APPLE_API_PRIVATE_KEY`: App Store Connect API credentials accepted by `notarytool`.
-
-The release job imports the certificate into an ephemeral keychain, signs the app, submits it to Apple's notary service, staples the ticket, and only then creates the draft-release zip. Both architectures are checked against the documented macOS 15.0 deployment target before publication. `scripts/verify-release.sh` enforces the stable bundle identifier and Developer ID designated requirement, checks the hardened runtime, runs strict deep signature verification, and requires local Gatekeeper acceptance.
-
-The app uses modern Xcode file system synchronized groups, so any files added to the `Poltergeist/` folder will automatically be included in the project.
-
-## Usage
-
-1. Start Poltergeist in your projects using `poltergeist haunt`
-2. Launch the Poltergeist Monitor app
-3. Click the ghost icon in your menu bar to see all active projects
-4. Click on any project to see detailed status and errors
-
-## Architecture
-
-### Core Components
-
-- **StatusBarController**: Manages the menu bar icon and popover
-- **ProjectMonitor**: Watches `/tmp/poltergeist/` for state file changes
-- **FileWatcher**: Uses FSEvents API for efficient file system monitoring
-- **Project/TargetState**: Data models for tracking build status
-
-### State File Communication
-
-Poltergeist instances write state files to `/tmp/poltergeist/` with the format:
-```
-{projectName}-{projectHash}-{target}.state
-```
-
-Each state file contains:
-- Process information (PID, heartbeat)
-- Last build status and timing
-- Error messages if any
-- Application info (bundle ID, output path)
-
-### File System Synchronized Groups
-
-The project uses Xcode 16's `PBXFileSystemSynchronizedRootGroup` which automatically syncs the file system with the Xcode project. This means:
-- No manual file management in Xcode
-- Files added to disk appear in the project automatically
-- Deletions and renames are synchronized
-
-## Development
-
-The app is built with:
-- **SwiftUI** for the user interface
-- **FSEvents** for file system monitoring
-- **AppKit** for menu bar integration
-- **Combine** for reactive updates
-
-## License
-
-Part of the Poltergeist project - see main repository for license details.
+Follow the [release checklist](../../docs/release.md) for artifact verification. The local `distribute.sh` template has a placeholder team ID and does not notarize the disk image.

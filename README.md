@@ -1,4 +1,4 @@
-# Poltergeist 👻 — The ghost that keeps your builds fresh
+# Poltergeist
 
 <p align="center">
   <img src="assets/poltergeist-logo.png" alt="Poltergeist logo" width="180">
@@ -11,20 +11,13 @@
 [![License](https://img.shields.io/github/license/steipete/poltergeist?style=flat-square)](LICENSE)
 [![Homebrew](https://img.shields.io/badge/homebrew-steipete%2Ftap-orange?style=flat-square)](https://github.com/steipete/homebrew-tap)
 
-Poltergeist watches a project, rebuilds affected targets after source changes, and records whether each artifact is fresh. It is for developers and coding agents that need one build loop across native apps, command-line tools, tests, containers, and mixed-language workspaces.
-
-```sh
-poltergeist haunt
-polter my-app
-```
-
-The daemon handles builds in the background; `polter` waits for a successful build before it runs an executable target.
+Poltergeist watches files with Watchman, rebuilds affected targets and records each result. Run `poltergeist haunt` to start the project daemon. Use `polter` to check build status before launching an executable.
 
 ## Install
 
 ### Homebrew
 
-On macOS 13 or newer, the standalone build needs neither Node.js nor a separate Watchman install:
+The macOS 13+ formula includes standalone binaries and installs Watchman as a dependency.
 
 ```sh
 brew install steipete/tap/poltergeist
@@ -32,7 +25,7 @@ brew install steipete/tap/poltergeist
 
 ### npm
 
-On macOS, Linux, or Windows, install the package with Node.js 24 or newer:
+On macOS, Linux or Windows, use Node.js 24 or newer.
 
 ```sh
 npm install --global @steipete/poltergeist
@@ -44,7 +37,7 @@ The npm package also requires [Watchman](https://facebook.github.io/watchman/):
 - Linux: follow the [Watchman install guide](https://facebook.github.io/watchman/docs/install#linux)
 - Windows: use the [Watchman Windows instructions](https://facebook.github.io/watchman/docs/install#windows)
 
-Check both tools before continuing:
+Check both tools before continuing.
 
 ```sh
 poltergeist --version
@@ -53,31 +46,19 @@ watchman --version
 
 ## Quick start
 
-Run these commands from a project root:
+Run `poltergeist init --auto` from the project root. It recognizes Swift, Node.js, Rust, Python, CMake, Make and Go projects. Review each build command, watch pattern and output path in `poltergeist.config.json` before running the daemon.
 
 ```sh
-poltergeist init --auto
 poltergeist list
 poltergeist haunt
 poltergeist status
-polter <executable-target> [args...]
 ```
 
-`init --auto` recognizes Swift, Node.js, Rust, Python, CMake, Make, and Go projects. Review the generated `poltergeist.config.json`; in particular, confirm each target's build command, watched paths, and output path. `polter` only launches executable targets, while `poltergeist build <target>` can trigger any configured target manually.
+For a target named `app`, run `polter app` to launch the executable or `poltergeist build app` to build it manually. Use `poltergeist stop` to stop watching.
 
-Stop the project daemon with `poltergeist stop`.
-
-## The build loop
-
-Each project has its own daemon. Watchman reports file changes, Poltergeist matches them to targets, coalesces noisy saves, and queues the required builds. Per-target state and logs let the CLI, status panel, macOS companion, and other processes observe the same result without sharing a daemon.
-
-Targets can represent executables, app bundles, libraries, frameworks, tests, Docker images, npm scripts, custom commands, and CMake targets. A target defines what to watch and how to build; executable targets also identify the artifact that `polter` launches.
-
-See the [CLI and configuration guide](docs/cli.md) for manual configuration, command workflows, hot reload, and automation output. The [`examples/`](examples/) directory contains configurations for several build systems.
+The [CLI guide](docs/cli.md) covers configuration, hot reload and JSON output. The [examples](examples/README.md) include app bundles, libraries, frameworks, test suites, containers, npm scripts and CMake projects.
 
 ## Status and control
-
-Use the regular status commands in scripts or terminals:
 
 | Command | Purpose |
 | --- | --- |
@@ -90,33 +71,21 @@ Use the regular status commands in scripts or terminals:
 
 The [panel guide](docs/panel.md) covers its target list, log views, git summaries, status scripts, and keybindings. Pause behavior is documented in [pause and resume controls](docs/pause-resume.md).
 
-A signed menu bar companion for macOS 15 or newer is attached to the [latest GitHub release](https://github.com/steipete/poltergeist/releases/latest). It monitors the same project state; see the [macOS app guide](apps/mac/README.md).
+A signed menu bar companion for macOS 15 or newer is attached to the [latest GitHub release](https://github.com/steipete/poltergeist/releases/latest). See the [macOS app guide](apps/mac/README.md) for state discovery and setup.
 
 ## Hot reload
 
-For an executable that should restart after successful builds, either run `polter <target> --watch` or configure the target's `autoRun` settings. App bundles, servers, and deployment targets can use build commands and post-build hooks for their own relaunch or deploy step.
-
-The [hot-reload guide](docs/cli.md#hot-reload) shows both approaches and the relevant settling, debounce, environment, and restart controls.
+Run `polter app --watch` to restart a running executable after successful builds. To have the daemon manage restarts, configure [autoRun](docs/cli.md#hot-reload).
 
 ## Development
 
-Node.js 24 and pnpm 11 are required for CLI development.
-
-```sh
-pnpm install
-pnpm run build
-pnpm run lint
-pnpm run typecheck
-pnpm test
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the repository layout and macOS app workflow.
+CLI development requires Node.js 24 or newer and pnpm 11. Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the build, tests and repository layout.
 
 ## Community and credits
 
 Read [the story behind Poltergeist](https://steipete.me/posts/2025/poltergeist-ghost-keeps-builds-fresh), and use [GitHub Issues](https://github.com/steipete/poltergeist/issues) for bugs, questions, and ideas.
 
-Poltergeist is maintained by [Peter Steinberger](https://github.com/steipete). It builds on [Watchman](https://facebook.github.io/watchman/) and the Node.js open-source ecosystem; thanks to every contributor and user who has helped shape it.
+Maintained by [Peter Steinberger](https://github.com/steipete).
 
 ## License
 

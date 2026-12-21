@@ -1,10 +1,10 @@
 # CLI and configuration guide
 
-This guide expands on the [README quick start](../README.md#quick-start). Poltergeist uses `poltergeist` to configure and control builds and `polter` to run executable targets only after their artifacts are fresh.
+Use `poltergeist` to configure and control builds. Run an executable with `polter`.
 
 ## Project setup
 
-Start in the project root:
+Start in the project root.
 
 ```sh
 poltergeist init --auto
@@ -13,18 +13,18 @@ poltergeist list
 
 Automatic setup recognizes Swift, Node.js, Rust, Python, CMake, Make, and Go projects. It writes `poltergeist.config.json`; inspect the generated build commands and output paths before starting the daemon.
 
-For CMake, the initializer can inspect an existing build tree or configure one:
+For CMake, the initializer can inspect an existing build tree or configure one.
 
 ```sh
 poltergeist init --cmake
 poltergeist init --cmake --cmake-no-configure
 ```
 
-The second form detects targets without running `cmake -B`. Use `--preset`, `--generator`, or `--build-dir` when the project needs an explicit CMake setup.
+The second form skips automatic configuration. Use it with `--dry-run` to preview the configuration without creating a build directory. The initializer accepts `--preset` and `--build-dir` but does not use them to select a build tree. Review the generated targets before building.
 
 ## Minimal configuration
 
-An executable target identifies its build command, output, and watched files:
+An executable target identifies its build command, output and watched files.
 
 ```json
 {
@@ -42,7 +42,7 @@ An executable target identifies its build command, output, and watched files:
 }
 ```
 
-Supported target types are `executable`, `app-bundle`, `library`, `framework`, `test`, `docker`, `custom`, `npm`, `cmake-executable`, `cmake-library`, and `cmake-custom`. The files in [`examples/`](../examples/) show complete configurations for common project layouts.
+Supported target types are `executable`, `app-bundle`, `library`, `framework`, `test`, `docker`, `custom`, `npm`, `cmake-executable`, `cmake-library`, and `cmake-custom`. The files in [examples](../examples/README.md) show complete configurations for common project layouts.
 
 Changes to the selected configuration file reload while the daemon is running, including custom filenames and nested paths inside the watched project root. Filenames are matched literally, so characters such as `[` and `]` are supported. Target settings include environment variables, retry behavior, notification icons, post-build commands, log channels, and per-target settling or debounce intervals.
 
@@ -74,8 +74,6 @@ polter app -- --help
 
 `polter` checks the daemon state, waits for an in-progress build, reports failed builds, and then executes the configured `outputPath` with the remaining arguments. Use `--` before target flags that overlap with Polter's own options. Useful Polter controls include `--timeout`, `--no-wait`, `--no-logs`, and `--force`; run `polter --help` for the complete list.
 
-For coding-agent workflows, use `polter <target>` as the execution boundary. The build stays with the daemon, while the caller gets either a fresh artifact or a clear build failure.
-
 ## Logs, status, and automation
 
 ```sh
@@ -91,7 +89,7 @@ poltergeist build app --json
 
 Use `poltergeist panel` for the interactive dashboard. Its git summaries, status and summary scripts, log channels, and keyboard controls are documented in the [panel guide](panel.md). Live progress formats are described in [progress reporting](progress.md).
 
-Automatic builds can be suspended without stopping the daemon:
+Pause automatic builds while keeping manual builds available.
 
 ```sh
 poltergeist pause
@@ -99,17 +97,17 @@ poltergeist build app
 poltergeist resume
 ```
 
-Manual builds still run while automatic builds are paused. See [pause and resume controls](pause-resume.md) for behavior and state details.
+See [pause and resume controls](pause-resume.md) for how pending changes are handled.
 
 ## Hot reload
 
-`polter` can keep an executable running and restart it after a successful build:
+Run a target in watch mode to restart it after each successful build.
 
 ```sh
 polter app --watch
 ```
 
-Use `--restart-signal` and `--restart-delay` when the process needs a particular shutdown sequence. The same behavior can be owned by the daemon through an executable target's `autoRun` configuration:
+Use `--restart-signal` and `--restart-delay` when the process needs a particular shutdown sequence. To let the daemon manage restarts, set `autoRun` on an executable target.
 
 ```json
 {
