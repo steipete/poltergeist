@@ -1,73 +1,27 @@
 #!/usr/bin/env bun
-//
-//  build-bun.js
-//  Poltergeist
-//
+import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { buildArgs, distDir, formatBytes, targets } from "./bun-build-utils.js";
 
-// Don't use Bun shell ($) as it breaks bytecode compilation
-import { spawnSync } from "child_process";
-import { join } from "path";
-import { existsSync, mkdirSync, statSync } from "fs";
-
-const projectRoot = join(import.meta.dir, "..");
-const distDir = join(projectRoot, "dist-bun");
-// Bun expects targets prefixed with "bun-" (e.g., bun-darwin-arm64)
-const targets = ["bun-darwin-x64", "bun-darwin-arm64", "bun-linux-x64", "bun-linux-arm64", "bun-windows-x64"];
-
-// Ensure dist directory exists
-if (!existsSync(distDir)) {
-  mkdirSync(distDir, { recursive: true });
-}
-
-async function buildBinary(target = null, bytecode = true) {
-  const outputName = target ? `poltergeist-${target}` : "poltergeist";
+function buildBinary(entry, outputName, target) {
   const outputPath = join(distDir, outputName);
-  
-  console.log(`🔨 Building ${outputName}${bytecode ? " with bytecode" : ""}...`);
-  
-  const buildArgs = [
-    "build",
-    join(projectRoot, "src/cli.ts"),
-    "--compile",
-    "--outfile", outputPath,
-    "--minify"
-  ];
-  
-  // Add bytecode compilation for faster startup
-  // Note: Bytecode requires all dependencies to be ESM-compatible
-  if (bytecode) {
-    buildArgs.push("--bytecode");
-  }
-  
-  // Add target-specific flags
-  if (target && target !== "debug") {
-    buildArgs.push("--target", target);
-  }
-  
+  console.log(`🔨 Building ${outputName}...`);
   try {
-    const result = spawnSync("bun", buildArgs, { stdio: "inherit" });
+    const result = spawnSync("bun", buildArgs(entry, outputPath, target), { stdio: "inherit" });
     if (result.status !== 0) {
       throw new Error(`Build failed with exit code ${result.status}`);
     }
-    
-    // Get file size for reporting
+
     try {
-      const stats = statSync(outputPath);
-      const bytes = stats.size;
-      const size = bytes < 1024 ? `${bytes}B` :
-                   bytes < 1048576 ? `${(bytes / 1024).toFixed(1)}KB` :
-                   `${(bytes / 1048576).toFixed(1)}MB`;
-      
-      console.log(`✅ Built ${outputName} (${size})`);
+      console.log(`✅ Built ${outputName} (${formatBytes(statSync(outputPath).size)})`);
     } catch {
       console.log(`✅ Built ${outputName}`);
     }
-    
-    // Make binary executable on Unix systems
     if (!target?.includes("windows")) {
       spawnSync("chmod", ["+x", outputPath], { stdio: "inherit" });
     }
-    
+
     return outputPath;
   } catch (error) {
     console.error(`❌ Failed to build ${outputName}:`, error.message);
@@ -75,89 +29,37 @@ async function buildBinary(target = null, bytecode = true) {
   }
 }
 
-async function buildPolterBinary(bytecode = false) {
-  const outputPath = join(distDir, "polter");
-  
-  console.log(`🔨 Building polter${bytecode ? " with bytecode" : ""}...`);
-  
-  const buildArgs = [
-    "build",
-    join(projectRoot, "scripts/polter-bun.ts"),
-    "--compile",
-    "--outfile", outputPath,
-    "--minify"
-  ];
-  
-  if (bytecode) {
-    buildArgs.push("--bytecode");
-  }
-  
-  try {
-    const result = spawnSync("bun", buildArgs, { stdio: "inherit" });
-    if (result.status !== 0) {
-      throw new Error(`Build failed with exit code ${result.status}`);
-    }
-    
-    // Get file size for reporting
-    try {
-      const stats = statSync(outputPath);
-      const bytes = stats.size;
-      const size = bytes < 1024 ? `${bytes}B` :
-                   bytes < 1048576 ? `${(bytes / 1024).toFixed(1)}KB` :
-                   `${(bytes / 1048576).toFixed(1)}MB`;
-      
-      console.log(`✅ Built polter (${size})`);
-    } catch {
-      console.log(`✅ Built polter`);
-    }
-    
-    // Make binary executable
-    spawnSync("chmod", ["+x", outputPath], { stdio: "inherit" });
-    
-    return outputPath;
-  } catch (error) {
-    console.error(`❌ Failed to build polter:`, error.message);
-    throw error;
-  }
-}
-
-async function buildAll() {
+function buildAll() {
   console.log("🚀 Poltergeist Bun Binary Builder");
   console.log("==================================\n");
-  
-  // Build native optimized binary first
-  // Skip bytecode compilation for now due to compatibility issues
+
   console.log("📦 Building native optimized binaries...");
   console.log("⚠️  Skipping bytecode compilation due to compatibility issues");
-  const nativeBinary = await buildBinary(null, false);
-  
-  // Build polter binary as well
+  const nativeBinary = buildBinary("src/cli.ts", "poltergeist");
+
   console.log("\n📦 Building polter wrapper binary...");
-  const polterBinary = await buildPolterBinary(false);
-  
-  // Build cross-platform binaries if requested
+  const polterBinary = buildBinary("scripts/polter-bun.ts", "polter");
+
   if (process.argv.includes("--all-platforms")) {
     console.log("\n📦 Building cross-platform binaries...");
-    
+
     for (const target of targets) {
       try {
-        await buildBinary(target, false);
+        buildBinary("src/cli.ts", `poltergeist-${target}`, target);
       } catch (error) {
         console.warn(`⚠️ Skipping ${target}: ${error.message}`);
       }
     }
   }
-  
-  // Build without bytecode for debugging if requested
+
   if (process.argv.includes("--debug")) {
     console.log("\n🐛 Building debug binary without bytecode...");
-    await buildBinary("debug", false);
+    buildBinary("src/cli.ts", "poltergeist-debug");
   }
-  
+
   console.log("\n✨ Build complete!");
   console.log(`📁 Binaries location: ${distDir}`);
-  
-  // Test the native binary
+
   if (process.argv.includes("--test")) {
     console.log("\n🧪 Testing native binaries...");
     for (const [name, binary] of [["poltergeist", nativeBinary], ["polter", polterBinary]]) {
@@ -170,15 +72,15 @@ async function buildAll() {
   }
 }
 
-// Performance optimizations via Bun compile flags
 process.env.BUN_JSC_forceRAMSize = "1073741824"; // 1GB RAM for JSC
 process.env.BUN_JSC_useJIT = "1";
 process.env.BUN_JSC_useBBQJIT = "1";
 process.env.BUN_JSC_useDFGJIT = "1";
 process.env.BUN_JSC_useFTLJIT = "1";
 
-// Run the build
-buildAll().catch((error) => {
+try {
+  buildAll();
+} catch (error) {
   console.error("Build failed:", error);
   process.exit(1);
-});
+}
