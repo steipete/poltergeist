@@ -1,15 +1,6 @@
-//
-//  SettingsView.swift
-//  Poltergeist
-//
-//  Created by Poltergeist on 2025.
-//
-
 import SwiftUI
 
-/// Modern settings view using environment injection
 struct SettingsView: View {
-    @Environment(Preferences.self) private var preferences
     @State private var selectedTab = "general"
 
     var body: some View {
@@ -115,12 +106,7 @@ struct AdvancedSettingsView: View {
     @Environment(Preferences.self) private var preferences
     @State private var showingResetAlert = false
 
-    private var poltergeistDirectory: String {
-        if let customDir = ProcessInfo.processInfo.environment["POLTERGEIST_STATE_DIR"] {
-            return customDir
-        }
-        return FileManager.default.temporaryDirectory.appendingPathComponent("poltergeist").path
-    }
+    private var poltergeistDirectory: String { ProjectMonitor.defaultDirectory }
 
     var body: some View {
         Form {

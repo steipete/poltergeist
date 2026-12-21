@@ -1,505 +1,142 @@
-//
-//  ProjectMonitorTests.swift
-//  PoltergeistTests
-//
-//  Created by Poltergeist on 2025.
-//
-
-import Testing
 import Foundation
-import os.log
+import Testing
+
 @testable import Poltergeist
 
-// MARK: - Test Tags
 extension Tag {
     @Tag static var services: Self
     @Tag static var integration: Self
 }
 
-// MARK: - Project Monitor Tests
-@Suite("Project Monitor Tests", .tags(.services, .integration))
+@Suite("Project monitoring", .tags(.services, .integration))
 @MainActor
 final class ProjectMonitorTests {
-    let tempDirectory: URL
-    let testStateDirectory: String
+    let directory: URL
+    let monitor: ProjectMonitor
 
     init() throws {
-        // Create a temporary directory for test state files
-        self.tempDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("poltergeist-tests")
-            .appendingPathComponent(UUID().uuidString)
-
-        try FileManager.default.createDirectory(
-            at: tempDirectory,
-            withIntermediateDirectories: true,
-            attributes: nil
-        )
-
-        self.testStateDirectory = tempDirectory.path
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        monitor = ProjectMonitor(directory: directory.path)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     deinit {
-        // Clean up temporary directory
-        try? FileManager.default.removeItem(at: tempDirectory)
+        try? FileManager.default.removeItem(at: directory)
     }
 
-    // MARK: - State File Parsing Tests
-
-    @Test("Parse valid state file name")
-    func testParseValidStateFileName() throws {
-        // Use reflection to access private method for testing
-        let monitor = ProjectMonitor.shared
-
-        // Create a mock state file in our test directory
-        let stateFileName = "MyProject-a1b2c3d4-main-app.state"
-        let stateFilePath = tempDirectory.appendingPathComponent(stateFileName)
-
-        // Create minimal valid state content
-        let stateContent = """
-        {
-            "version": "1.0.0",
-            "projectPath": "/Users/test/MyProject",
-            "projectName": "MyProject",
-            "target": "main-app",
-            "configPath": "/Users/test/MyProject/config.json",
-            "process": {
-                "pid": 12345,
-                "isActive": true,
-                "startTime": "2025-01-01T10:00:00Z",
-                "lastHeartbeat": "2025-01-01T10:05:00Z"
-            },
-            "lastBuild": null,
-            "appInfo": {
-                "bundleId": null,
-                "outputPath": null,
-                "iconPath": null
-            }
-        }
-        """
-
-        try stateContent.write(to: stateFilePath, atomically: true, encoding: .utf8)
-
-        // Test that the state file can be created and contains expected data
-        #expect(FileManager.default.fileExists(atPath: stateFilePath.path))
-
-        let loadedContent = try String(contentsOf: stateFilePath)
-        #expect(loadedContent.contains("MyProject"))
-        #expect(loadedContent.contains("main-app"))
-    }
-
-    @Test("Invalid state file names are rejected")
-    func testInvalidStateFileNames() {
-        let invalidNames = [
-            "invalid.state",                    // No hash pattern
-            "project-tooshort-target.state",   // Hash too short
-            "project-toolong12345-target.state", // Hash too long
-            "project-INVALID!-target.state",   // Invalid hash characters
-            "project.state",                   // Missing target
-            "project-abc12345.state"           // Missing target separator
-        ]
-
-        for invalidName in invalidNames {
-            let stateFilePath = tempDirectory.appendingPathComponent(invalidName)
-
-            // Create the file
-            try? "{}".write(to: stateFilePath, atomically: true, encoding: .utf8)
-
-            // File should exist but parsing should handle invalid names gracefully
-            #expect(FileManager.default.fileExists(atPath: stateFilePath.path))
-        }
-    }
-
-    @Test("Process staleness detection", arguments: [
-        // (secondsAgo, expectedStale)
-        (60, false),    // 1 minute ago - fresh
-        (180, false),   // 3 minutes ago - fresh
-        (299.999, false), // Just before the stale threshold
-        (300, false),   // 5 minutes ago - boundary case, should be fresh
-        (300.001, true), // Just after the stale threshold
-        (301, true),    // 5 minutes 1 second ago - stale  
-        (600, true),    // 10 minutes ago - stale
-        (3600, true)    // 1 hour ago - stale
-    ])
-    func testProcessStalenessDetection(secondsAgo: TimeInterval, expectedStale: Bool) {
-        let now = Date(timeIntervalSince1970: 1_750_000_000)
-        let heartbeatTime = now.addingTimeInterval(-secondsAgo)
-
-        let targetState = TargetState(
-            target: "test",
-            isActive: true,
-            lastHeartbeat: heartbeatTime,
-            lastBuild: nil,
-            icon: nil
-        )
-
-        #expect(targetState.isStale(at: now) == expectedStale)
-    }
-
-    @Test("Nil heartbeat is always stale")
-    func testNilHeartbeatIsStale() {
-        let targetState = TargetState(
-            target: "test",
-            isActive: true,
-            lastHeartbeat: nil,
-            lastBuild: nil,
-            icon: nil
-        )
-
-        #expect(targetState.isStale == true)
-        #expect(targetState.isStale(at: Date(timeIntervalSince1970: 1_750_000_000)))
-    }
-
-    // MARK: - State File Processing Tests
-
-    @Test("Process valid state file with build info")
-    func testProcessValidStateFileWithBuildInfo() throws {
-        let stateFileName = "TestProject-12345678-test-target.state"
-        let stateFilePath = tempDirectory.appendingPathComponent(stateFileName)
-
-        let stateContent = """
-        {
-            "version": "1.0.0",
-            "projectPath": "/Users/test/TestProject",
-            "projectName": "TestProject",
-            "target": "test-target",
-            "configPath": "/Users/test/TestProject/config.json",
-            "process": {
-                "pid": 12345,
-                "isActive": true,
-                "startTime": "2025-01-01T10:00:00Z",
-                "lastHeartbeat": "2025-01-01T10:05:00Z"
-            },
-            "lastBuild": {
-                "status": "success",
-                "timestamp": "2025-01-01T10:04:30Z",
-                "startTime": "2025-01-01T10:04:00Z",
-                "gitHash": "abc123def456",
-                "errorSummary": null,
-                "buildTime": 30.5,
-                "fullError": null,
-                "currentPhase": "completed",
-                "estimatedDuration": 35.0
-            },
-            "appInfo": {
-                "bundleId": "com.test.app",
-                "outputPath": "/Users/test/TestProject/.build/debug/TestApp",
-                "iconPath": null
-            }
-        }
-        """
-
-        try stateContent.write(to: stateFilePath, atomically: true, encoding: .utf8)
-
-        // Verify file was created and contains expected content
-        #expect(FileManager.default.fileExists(atPath: stateFilePath.path))
-
-        let data = try Data(contentsOf: stateFilePath)
-        let state = try JSONDecoder().decode(PoltergeistState.self, from: data)
-
-        #expect(state.projectName == "TestProject")
-        #expect(state.target == "test-target")
-        #expect(state.process.isActive == true)
-
-        let build = try #require(state.lastBuild)
-        #expect(build.status == "success")
-        #expect(build.buildTime == 30.5)
-        #expect(build.gitHash == "abc123def456")
-    }
-
-    @Test("Process state file with corrupted JSON")
-    func testProcessCorruptedStateFile() throws {
-        let stateFileName = "Corrupted-12345678-target.state"
-        let stateFilePath = tempDirectory.appendingPathComponent(stateFileName)
-
-        let corruptedContent = """
-        {
-            "version": "1.0.0",
-            "projectPath": "/test",
-            "projectName": "Corrupted",
-            "target": "target",
-            "process": {
-                "pid": 123,
-                "isActive": true,
-                "startTime": "invalid-date",
-                "lastHeartbeat": "2025-01-01T10:05:00Z"
-            },
-            "lastBuild": null,
-            "appInfo": { INVALID JSON }
-        }
-        """
-
-        try corruptedContent.write(to: stateFilePath, atomically: true, encoding: .utf8)
-
-        // Verify file exists but JSON is invalid
-        #expect(FileManager.default.fileExists(atPath: stateFilePath.path))
-
-        let data = try Data(contentsOf: stateFilePath)
-
-        // Should throw when trying to decode
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(PoltergeistState.self, from: data)
-        }
-    }
-
-    // MARK: - Project Management Tests
-
-    @Test("Project creation from state file")
-    func testProjectCreationFromStateFile() throws {
-        let stateFileName = "NewProject-abcdef12-main.state"
-        let stateFilePath = tempDirectory.appendingPathComponent(stateFileName)
-
-        let stateContent = """
-        {
-            "version": "1.0.0",
-            "projectPath": "/Users/test/NewProject",
-            "projectName": "NewProject",
-            "target": "main",
-            "configPath": "/Users/test/NewProject/config.json",
-            "process": {
-                "pid": 54321,
-                "isActive": true,
-                "startTime": "2025-01-01T09:00:00Z",
-                "lastHeartbeat": "2025-01-01T09:05:00Z"
-            },
-            "lastBuild": {
-                "status": "building",
-                "timestamp": "2025-01-01T09:04:00Z",
-                "startTime": "2025-01-01T09:03:30Z",
-                "gitHash": null,
-                "errorSummary": null,
-                "buildTime": null,
-                "fullError": null,
-                "currentPhase": "compiling",
-                "estimatedDuration": 45.0
-            },
-            "appInfo": {
-                "bundleId": null,
-                "outputPath": "/Users/test/NewProject/output",
-                "iconPath": null
-            }
-        }
-        """
-
-        try stateContent.write(to: stateFilePath, atomically: true, encoding: .utf8)
-
-        // Test that we can decode and create project structures
-        let data = try Data(contentsOf: stateFilePath)
-        let state = try JSONDecoder().decode(PoltergeistState.self, from: data)
-
-        // Simulate creating a project from this state
-        let project = Project(
-            path: state.projectPath,
-            name: state.projectName,
-            hash: "abcdef12" // extracted from filename
-        )
-
-        #expect(project.name == "NewProject")
-        #expect(project.path == "/Users/test/NewProject")
-        #expect(project.hash == "abcdef12")
-        #expect(project.targets.isEmpty) // No targets added yet
-    }
-
-    @Test("Multiple targets for same project")
-    func testMultipleTargetsForSameProject() throws {
-        // Create state files for multiple targets of the same project
-        let projectHash = "12345678"
-        let projectName = "MultiTarget"
-        let projectPath = "/Users/test/MultiTarget"
-
-        let targets = ["app", "tests", "lib"]
-
-        for target in targets {
-            let stateFileName = "\(projectName)-\(projectHash)-\(target).state"
-            let stateFilePath = tempDirectory.appendingPathComponent(stateFileName)
-
-            let stateContent = """
+    private func write(_ file: String, target: String, status: String = "success") throws {
+        let json = """
             {
-                "version": "1.0.0",
-                "projectPath": "\(projectPath)",
-                "projectName": "\(projectName)",
-                "target": "\(target)",
-                "configPath": "\(projectPath)/config.json",
+                "version": "1.0", "projectName": "my-project", "projectPath": "/test/my-project",
+                "target": "\(target)", "configPath": "/test/my-project/poltergeist.config.json",
                 "process": {
-                    "pid": \(1000 + targets.firstIndex(of: target)!),
-                    "isActive": true,
-                    "startTime": "2025-01-01T10:00:00Z",
-                    "lastHeartbeat": "2025-01-01T10:05:00Z"
+                    "pid": 1234, "isActive": true,
+                    "startTime": "2025-01-01T10:00:00.000Z", "lastHeartbeat": "2025-01-01T10:05:00.000Z"
                 },
                 "lastBuild": {
-                    "status": "\(target == "tests" ? "failed" : "success")",
-                    "timestamp": "2025-01-01T10:04:00Z",
-                    "startTime": null,
-                    "gitHash": "abc123",
-                    "errorSummary": \(target == "tests" ? "\"Test failed\"" : "null"),
-                    "buildTime": 15.0,
-                    "fullError": null,
-                    "currentPhase": "completed",
-                    "estimatedDuration": null
+                    "status": "\(status)", "timestamp": "2025-01-01T10:04:30.000Z",
+                    "startTime": "2025-01-01T10:04:00.000Z", "gitHash": "abc123", "buildTime": 30.5,
+                    "currentPhase": "compiling", "estimatedDuration": 35
                 },
-                "appInfo": {
-                    "bundleId": null,
-                    "outputPath": "\(projectPath)/\(target)",
-                    "iconPath": null
-                }
+                "appInfo": {"bundleId": "com.test.app"}
             }
             """
+        try json.write(
+            to: directory.appendingPathComponent(file), atomically: true, encoding: .utf8)
+    }
 
-            try stateContent.write(to: stateFilePath, atomically: true, encoding: .utf8)
+    @Test("One scan groups hyphenated targets and ignores bad files")
+    func scan() throws {
+        try write("my-project-a1b2c3d4-main-app.state", target: "main-app")
+        try write("my-project-a1b2c3d4-tests.state", target: "tests", status: "failed")
+        try write("my-project-a1b2c3d4-lib.state", target: "lib", status: "building")
+        for name in [
+            "invalid.state", "bad-1234-app.state", "bad-123456789-app.state",
+            "bad-ZZZZZZZZ-app.state", "bad-12345678.state", "bad-12345678-app.log",
+        ] {
+            try write(name, target: "invalid")
+        }
+        let corrupt = directory.appendingPathComponent("bad-12345678-app.state")
+        try Data("{".utf8).write(to: corrupt)
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(PoltergeistState.self, from: Data(contentsOf: corrupt))
         }
 
-        // Verify all files were created
-        for target in targets {
-            let stateFileName = "\(projectName)-\(projectHash)-\(target).state"
-            let stateFilePath = tempDirectory.appendingPathComponent(stateFileName)
-            #expect(FileManager.default.fileExists(atPath: stateFilePath.path))
-        }
+        monitor.scanForProjects()
+        #expect(monitor.projects.count == 1)
+        let project = try #require(monitor.projects.first)
+        #expect(project.path == "/test/my-project")
+        #expect(project.name == "my-project")
+        #expect(project.hash == "a1b2c3d4")
+        #expect(project.sortedTargets.map(\.key) == ["lib", "main-app", "tests"])
+        #expect(project.overallStatus == .failed)
+        let target = try #require(project.targets["main-app"])
+        #expect(!target.isActive)
+        #expect(target.lastBuild?.status == "success")
+        #expect(target.lastBuild?.gitHash == "abc123")
+        #expect(target.lastBuild?.buildTime == 30.5)
+        #expect(monitor.buildQueue.activeBuilds.map(\.target) == ["lib"])
+        #expect(monitor.buildQueue.activeBuilds.first?.currentPhase == "compiling")
+        monitor.scanForProjects()
+        #expect(monitor.buildQueue.activeBuilds.count == 1)
+    }
 
-        // Test that we can load all states and they belong to the same project
-        var projectStates: [PoltergeistState] = []
-
-        for target in targets {
-            let stateFileName = "\(projectName)-\(projectHash)-\(target).state"
-            let stateFilePath = tempDirectory.appendingPathComponent(stateFileName)
-            let data = try Data(contentsOf: stateFilePath)
-            let state = try JSONDecoder().decode(PoltergeistState.self, from: data)
-            projectStates.append(state)
-        }
-
-        #expect(projectStates.count == 3)
-
-        // All should have the same project info
-        let firstState = projectStates[0]
-        for state in projectStates {
-            #expect(state.projectName == firstState.projectName)
-            #expect(state.projectPath == firstState.projectPath)
-        }
-
-        // But different targets
-        let targetNames = Set(projectStates.map { $0.target })
-        #expect(targetNames == Set(targets))
-
-        // Test overall status determination - should be failed due to tests
-        let buildStatuses = projectStates.compactMap { $0.lastBuild?.status }
-        #expect(buildStatuses.contains("failed"))
-        #expect(buildStatuses.contains("success"))
+    @Test("Removal prefers the current filename and keeps other candidates")
+    func remove() throws {
+        let current = "my-project-12345678-app.state"
+        let fallback = "my-project-app-12345678.state"
+        try write(current, target: "app")
+        try write(fallback, target: "app")
+        monitor.scanForProjects()
+        let project = try #require(monitor.projects.first)
+        monitor.removeProject(project)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [fallback])
+        monitor.removeProject(project)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
     }
 }
 
-// MARK: - Build Statistics Tests
-@Suite("Build Statistics Tests", .tags(.services, .unit))
+@Suite("Build activity", .tags(.services, .unit))
 @MainActor
 struct BuildStatisticsTests {
-    @Test("Build statistics calculation")
-    func testBuildStatisticsCalculation() {
-        let now = Date()
-        let twentyFourHoursAgo = now.addingTimeInterval(-24 * 60 * 60)
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
 
-        // Create sample completed builds
-        let successfulBuild = CompletedBuild(
-            target: "app",
-            project: "test",
-            startedAt: twentyFourHoursAgo.addingTimeInterval(3600), // 23 hours ago
-            completedAt: twentyFourHoursAgo.addingTimeInterval(3630), // 23 hours ago
-            status: "success",
-            duration: 30.0,
-            errorSummary: nil,
-            gitHash: "abc123"
-        )
-
-        let failedBuild = CompletedBuild(
-            target: "tests",
-            project: "test",
-            startedAt: twentyFourHoursAgo.addingTimeInterval(7200), // 22 hours ago
-            completedAt: twentyFourHoursAgo.addingTimeInterval(7215), // 22 hours ago
-            status: "failed",
-            duration: 15.0,
-            errorSummary: "Build failed",
-            gitHash: "def456"
-        )
-
-        let oldBuild = CompletedBuild(
-            target: "old",
-            project: "test",
-            startedAt: twentyFourHoursAgo.addingTimeInterval(-3600), // 25 hours ago
-            completedAt: twentyFourHoursAgo.addingTimeInterval(-3570), // 25 hours ago
-            status: "success",
-            duration: 30.0,
-            errorSummary: nil,
-            gitHash: "old123"
-        )
-
-        let buildHistory = [successfulBuild, failedBuild, oldBuild]
-
-        // Filter to last 24 hours (should exclude oldBuild)
-        let recentBuilds = buildHistory.filter { $0.completedAt > twentyFourHoursAgo }
-
-        #expect(recentBuilds.count == 2)
-
-        let successful = recentBuilds.filter { $0.wasSuccessful }.count
-        let failed = recentBuilds.count - successful
-        let averageDuration = recentBuilds.map { $0.duration }.reduce(0, +) / Double(recentBuilds.count)
-
-        #expect(successful == 1)
-        #expect(failed == 1)
-        #expect(averageDuration == 22.5) // (30 + 15) / 2
-
-        // Success rate calculation
-        let successRate = Double(successful) / Double(recentBuilds.count)
-        #expect(successRate == 0.5)
+    @Test(
+        "The five-minute heartbeat boundary",
+        arguments: [
+            (299.999, false), (300, false), (300.001, true), (3600, true),
+        ])
+    func staleness(secondsAgo: TimeInterval, stale: Bool) {
+        let state = TargetState(
+            target: "app", isActive: true, lastHeartbeat: now.addingTimeInterval(-secondsAgo),
+            lastBuild: nil, icon: nil)
+        #expect(state.isStale(at: now) == stale)
+        #expect(TargetState.isStale(heartbeat: nil, at: now))
     }
 
-    @Test("Build statistics with no builds")
-    func testBuildStatisticsWithNoBuilds() {
-        let buildHistory: [CompletedBuild] = []
-        let now = Date()
-        let twentyFourHoursAgo = now.addingTimeInterval(-24 * 60 * 60)
-
-        let recentBuilds = buildHistory.filter { $0.completedAt > twentyFourHoursAgo }
-
-        #expect(recentBuilds.isEmpty)
-
-        let successful = recentBuilds.filter { $0.wasSuccessful }.count
-        let averageDuration = recentBuilds.isEmpty ? 0.0 : recentBuilds.map { $0.duration }.reduce(0, +) / Double(recentBuilds.count)
-        let successRate = recentBuilds.isEmpty ? 1.0 : Double(successful) / Double(recentBuilds.count)
-
-        #expect(successful == 0)
-        #expect(averageDuration == 0.0)
-        #expect(successRate == 1.0) // Default to 100% when no builds
-    }
-
-    @Test("Build statistics with only successful builds")
-    func testBuildStatisticsOnlySuccessful() {
-        let now = Date()
-        let twentyFourHoursAgo = now.addingTimeInterval(-24 * 60 * 60)
-
-        let builds = [
-            CompletedBuild(
-                target: "app1",
-                project: "test",
-                startedAt: twentyFourHoursAgo.addingTimeInterval(3600),
-                completedAt: twentyFourHoursAgo.addingTimeInterval(3620),
-                status: "success",
-                duration: 20.0,
-                errorSummary: nil,
-                gitHash: "abc1"
-            ),
-            CompletedBuild(
-                target: "app2",
-                project: "test",
-                startedAt: twentyFourHoursAgo.addingTimeInterval(7200),
-                completedAt: twentyFourHoursAgo.addingTimeInterval(7240),
-                status: "success",
-                duration: 40.0,
-                errorSummary: nil,
-                gitHash: "abc2"
-            )
-        ]
-
-        let recentBuilds = builds.filter { $0.completedAt > twentyFourHoursAgo }
-        let successful = recentBuilds.filter { $0.wasSuccessful }.count
-        let successRate = Double(successful) / Double(recentBuilds.count)
-
-        #expect(successful == 2)
-        #expect(successRate == 1.0)
+    @Test("Statistics exclude the 24-hour boundary and include failed durations")
+    func totals() {
+        func build(_ age: TimeInterval, _ duration: TimeInterval, _ status: String)
+            -> CompletedBuild
+        {
+            let end = now.addingTimeInterval(-age)
+            return CompletedBuild(
+                target: "app", project: "project", startedAt: end.addingTimeInterval(-duration),
+                completedAt: end, status: status, duration: duration, errorSummary: nil,
+                gitHash: nil)
+        }
+        let success = build(60, 30, "success")
+        let stats = BuildStatistics(
+            history: [success, build(7200, 15, "failed"), build(86400, 10, "success")],
+            active: 2, now: now)
+        #expect(stats.totalBuilds24h == 2)
+        #expect(stats.successfulBuilds24h == 1)
+        #expect(stats.averageBuildTime == 22.5)
+        #expect(stats.currentActiveBuilds == 2)
+        #expect(stats.successRate == 0.5)
+        #expect(BuildStatistics(history: [success], active: 0, now: now).successRate == 1)
+        let empty = BuildStatistics(history: [], active: 0, now: now)
+        #expect(empty.successRate == 1)
+        #expect(empty.averageBuildTime == 0)
     }
 }
