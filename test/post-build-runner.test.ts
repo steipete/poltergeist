@@ -40,6 +40,27 @@ function createRunner(hooks: PostBuildCommandConfig[]) {
 describe("PostBuildRunner process errors", () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it.each([
+    ['POLTERGEIST_POSTBUILD_RESULT: {"summary":"tagged","lines":[1,"two"]}', ["1", "two"]],
+    ['["first", 2]', ["first", "2"]],
+    ["[invalid]", ['{"lines":["old"]}', "[invalid]"]],
+  ] as const)("uses only the last candidate in hook output ending in %s", async (last, lines) => {
+    const child = childProcess();
+    vi.mocked(spawn).mockReturnValueOnce(child);
+    const { runner, stateManager } = createRunner([{ name: "check", command: "check" }]);
+    runner.onBuildResult("success");
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+    child.stdout?.emit("data", Buffer.from('{"lines":["old"]}\n' + last + "\n"));
+    child.emit("close", 0, null);
+    await vi.waitFor(() =>
+      expect(stateManager.updatePostBuildResult).toHaveBeenLastCalledWith(
+        "app",
+        "check",
+        expect.objectContaining({ lines }),
+      ),
+    );
+  });
+
   it("records a failed launch and continues to the next hook", async () => {
     const failed = childProcess();
     const next = childProcess();

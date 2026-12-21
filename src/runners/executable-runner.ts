@@ -189,10 +189,8 @@ export class ExecutableRunner {
       return Promise.resolve();
     }
 
-    const childRef = this.child as ChildProcess;
+    const child = this.child;
     return new Promise((resolve) => {
-      const child = childRef;
-
       const finalize = () => {
         if (this.child === child) {
           this.child = null;
