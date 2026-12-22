@@ -63,7 +63,7 @@ describe("clean --json", () => {
 
     const output = await runClean(["clean", "--json"]);
 
-    expect(output).toContain('"removed": 1');
+    expect(JSON.parse(output)).toMatchObject({ removed: 1 });
     expect(output).toContain("demo-1234abcd-app.state");
     expect(readdirSync(stateDir)).toHaveLength(0);
   });
@@ -107,7 +107,7 @@ describe("clean --json", () => {
         rmSync(join(stateDir, "aaa-1234abcd-app.state"), { force: true });
       }
     });
-    await program.parseAsync(["clean", "--all", "--json"], { from: "user" });
+    await program.parseAsync(["clean", "--all"], { from: "user" });
     logSpy.mockRestore();
 
     // The second file must still be cleaned rather than the pass aborting.
@@ -139,7 +139,7 @@ describe("clean --json", () => {
     });
 
     try {
-      await program.parseAsync(["clean", "--all", "--json"], { from: "user" });
+      await program.parseAsync(["clean", "--all"], { from: "user" });
     } finally {
       logSpy.mockRestore();
       errorSpy.mockRestore();
@@ -156,6 +156,7 @@ describe("clean --json", () => {
 
     const output = await runClean(["clean", "--all", "--json", "--dry-run"]);
 
+    expect(JSON.parse(output)).toMatchObject({ removed: 0, candidates: 2 });
     expect(output).toContain("demo");
     expect(output).toContain("other");
     // Nothing is removed in a dry run.

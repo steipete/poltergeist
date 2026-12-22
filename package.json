@@ -106,12 +106,12 @@
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "@vitest/coverage-v8": "^5.1.2",
     "cross-env": "^10.1.0",
-    "oxfmt": "^0.83.0",
-    "oxlint": "^1.98.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
     "tsx": "^4.23.16",
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
-    "vite": "^8.4.4",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
   "engines": {

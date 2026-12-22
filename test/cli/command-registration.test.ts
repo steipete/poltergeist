@@ -67,3 +67,27 @@ it("resolves the names and aliases advertised together in help to the same comma
     );
   }
 });
+
+it("rejects blank scopes and missing values before any action can run", () => {
+  for (const cmd of program.commands) {
+    const invalid = cmd.options
+      .filter((option) => option.required)
+      .flatMap((option) =>
+        [[""], [" \t"], [], ["--help"]].map((values) => [option.long!, ...values]),
+      );
+    if (cmd.name() === "clean") invalid.push(["--days", "-1"], ["--days", "0oops"]);
+    if (cmd.registeredArguments.length) invalid.push([""], [" \t"]);
+    for (const args of invalid) {
+      const cli = new Command().exitOverride().configureOutput({ writeErr: () => {} });
+      registerCliCommands(cli);
+      const child = cli.commands.find((item) => item.name() === cmd.name())!;
+      child.action(() => {
+        throw new Error("unexpected action");
+      });
+      expect(
+        () => cli.parse([cmd.name(), ...args], { from: "user" }),
+        JSON.stringify([cmd.name(), ...args]),
+      ).toThrow(/whole number|blank|argument missing|expected argument|requires a value/);
+    }
+  }
+});

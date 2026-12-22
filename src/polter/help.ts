@@ -63,7 +63,7 @@ export async function showPolterHelp(): Promise<void> {
   if (hasTargets) {
     console.log(chalk.bold("EXAMPLES"));
     console.log("  $ polter my-app              # Run my-app after ensuring fresh build");
-    console.log("  $ polter my-cli --help       # Pass arguments to the target");
+    console.log("  $ polter my-cli -- --help       # Pass arguments to the target");
     console.log("  $ polter my-app --verbose    # Show build progress while waiting\n");
   } else {
     console.log(chalk.bold("GETTING STARTED"));

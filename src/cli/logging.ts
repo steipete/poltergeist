@@ -90,7 +90,7 @@ export async function displayLogs(
   // Read and parse log entries
   const logEntries = await readLogEntries(logFile, options.target, maxLines);
 
-  if (logEntries.length === 0) {
+  if (!options.json && logEntries.length === 0) {
     if (options.target) {
       console.log(chalk.yellow(`No logs found for target: ${options.target}`));
     } else {
@@ -206,12 +206,15 @@ export async function followLogs(
   let identity = logFileIdentity(initialStat);
   let reportedMissing = false;
 
-  console.log(chalk.cyan(`${ghost.brand()} Following Poltergeist logs... (Press Ctrl+C to exit)`));
-  if (targetFilter) {
-    console.log(chalk.gray(`Target: ${targetFilter}`));
+  if (!jsonOutput) {
+    console.log(
+      chalk.cyan(`${ghost.brand()} Following Poltergeist logs... (Press Ctrl+C to exit)`),
+    );
+    if (targetFilter) {
+      console.log(chalk.gray(`Target: ${targetFilter}`));
+    }
+    console.log(chalk.gray("═".repeat(50)));
   }
-  console.log(chalk.gray("═".repeat(50)));
-
   // Display existing logs first
   const existingEntries = await readLogEntries(logFile, targetFilter, 20);
   if (jsonOutput) {

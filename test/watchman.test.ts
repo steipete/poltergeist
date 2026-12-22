@@ -250,6 +250,9 @@ describe("WatchmanClient", () => {
       );
 
       await client.disconnect();
+      mockWatchmanInstance.emit("end");
+      expect(client.isConnected()).toBe(false);
+      expect(mockLogger.error).not.toHaveBeenCalledWith("Watchman connection ended unexpectedly");
 
       // Should unsubscribe
       expect(mockWatchmanInstance.command).toHaveBeenCalledWith(

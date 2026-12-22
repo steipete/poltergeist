@@ -106,6 +106,7 @@ describe("wait --json", () => {
     await vi.runAllTimersAsync();
 
     await expect(parsePromise).rejects.toThrow("Build failed");
+    expect(JSON.parse(logSpy.mock.calls.flat().join("\n"))).toMatchObject({ status: "failure" });
     vi.useRealTimers();
     logSpy.mockRestore();
   });

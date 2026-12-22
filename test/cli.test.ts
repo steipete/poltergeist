@@ -104,7 +104,7 @@ describe("CLI commands", () => {
     expect(invoke()).toMatchObject({ status: 1, stderr: help.stdout });
     expect(invoke("haunt", "--help")).toMatchObject({
       status: 0,
-      stdout: expect.stringContaining("Start watching and auto-building"),
+      stdout: expect.stringContaining("Start watching and auto-building your project"),
     });
     expect(invoke("stop")).toMatchObject({
       status: 1,
@@ -242,6 +242,28 @@ describe("CLI commands", () => {
       }
     },
   );
+
+  it("keeps build progress out of JSON output", () => {
+    configure([
+      {
+        ...target,
+        buildCommand: `node -e "require('fs').writeFileSync('app.js', '')"`,
+        outputPath: "app.js",
+      },
+    ]);
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("../dist/cli.js", import.meta.url)), "build", "cli", "--json"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 10000,
+        env: { ...process.env, POLTERGEIST_NOTIFICATIONS: "false" },
+      },
+    );
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ target: "cli", status: "success" });
+  });
 
   it("returns JSON for the entire project without a target filter", async () => {
     const status = { cli: { status: "idle" }, app: { status: "building" } };

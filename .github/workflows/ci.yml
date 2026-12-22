@@ -61,7 +61,7 @@ jobs:
       - name: Test CLI executables
         run: |
           node dist/cli.js --version
-          node dist/polter.js --help || true  # polter may exit with error code when no args
+          node dist/polter.js --help
         shell: bash
 
   format-check:

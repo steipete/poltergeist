@@ -458,6 +458,7 @@ export abstract class BaseBuilder<T extends Target = Target> {
     try {
       return execSync("git rev-parse --short HEAD", {
         cwd: this.projectRoot,
+        stdio: "pipe",
         encoding: "utf-8",
       }).trim();
     } catch {

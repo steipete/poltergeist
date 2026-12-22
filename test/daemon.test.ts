@@ -152,6 +152,7 @@ describe("DaemonManager", () => {
 
       const pid = await daemon.startDaemon(config, {
         projectRoot: testProjectPath,
+        target: "test",
         verbose: false,
       });
 
@@ -172,6 +173,7 @@ describe("DaemonManager", () => {
       const daemonInfoPath = join(stateDir, `${projectName}-${hash}-daemon.json`);
       const savedInfo = JSON.parse(await readFile(daemonInfoPath, "utf-8"));
 
+      expect(savedInfo.logFile).toBe(join(stateDir, `${projectName}-${hash}-daemon.log`));
       expect(savedInfo.pid).toBe(12345);
       expect(savedInfo.projectPath).toBe(testProjectPath);
     });

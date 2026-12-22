@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Keep build, clean, wait and log JSON output free of progress messages, including empty results and dry runs.
+- Separate daemon and build logs to prevent NUL bytes after a targeted rebuild, and avoid reporting normal Watchman shutdown as an error.
+- Reject blank targets, configuration paths and option values before running commands. Reject negative and malformed cleanup ages. Show command-specific help and list pause and resume in the main help.
+
 ## [2.1.15] - 2026-12-21
 
 **Highlights:** CLI logging now preserves project files named `debug`, `info`, `warn`, or `error`. This release also fixes missed build failures and patches security issues in semver, minimatch, and cross-spawn.

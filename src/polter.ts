@@ -7,6 +7,7 @@ import {
   parsePolterOptions,
   setupPolterErrorHandling,
 } from "./cli-shared/polter-command.js";
+import { validateCliValues } from "./cli/options.js";
 import { PACKAGE_INFO } from "./cli/version.js";
 import { showPolterHelp } from "./polter/help.js";
 import { runWrapper } from "./polter/runner.js";
@@ -28,6 +29,7 @@ if (process.argv[1] && (isMainModule() || isPolterEntrypoint(process.argv[1]))) 
     .option("-h, --help", "Show help for polter");
 
   configurePolterCommand(polterCommand);
+  validateCliValues(polterCommand);
 
   polterCommand.action(async (target: string | undefined, args: string[], options) => {
     const parsedOptions = parsePolterOptions(options);
