@@ -56,6 +56,8 @@ When startup waits for initial builds, it tracks each queued target from the sta
 
 ## Daemon and build commands
 
+The daemon starts an initial build of each selected target after subscribing. A paused project skips this step. Startup returns before builds finish, and a failed first build leaves the daemon watching for fixes.
+
 At startup, Poltergeist waits up to three seconds for Watchman’s initial clock so subscriptions can start with changes since that point. If the clock is unavailable, the subscription starts with a full scan.
 
 | Command | Purpose |

@@ -162,6 +162,17 @@ export class Poltergeist {
     this.lifecycleHooks.onReady(handler);
   }
 
+  public async startDaemon(targetName?: string): Promise<void> {
+    await this.start(targetName, { waitForInitialBuilds: false });
+    if (this.paused || this.stopping) return;
+    // Readiness is independent of build success. Keep watching after a failed first build.
+    void this.performInitialBuilds().catch((error: unknown) => {
+      this.logger.error(
+        `Initial build failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  }
+
   public async start(targetName?: string, options?: PoltergeistStartOptions): Promise<void> {
     const waitForInitialBuilds = options?.waitForInitialBuilds ?? true;
     if (this.isRunning) {
