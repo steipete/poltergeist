@@ -2,7 +2,7 @@
 
 Use `poltergeist` to configure and control builds. Run an executable with `polter`.
 
-Use `poltergeist <command> --help` for command-specific options. Omit optional targets and filters to use their defaults. Explicit empty or whitespace-only values are errors, including those from unset shell variables. Pass a non-negative whole number to `clean --days`. Prefix paths starting with a dash with `./`. Use `polter app -- --help` to forward help to the executable.
+Use `poltergeist <command> --help` for command-specific options. Omit optional targets and filters to use their defaults. Explicit empty or whitespace-only values are errors, including those from unset shell variables. Pass a non-negative whole number to `clean --days`. Attach a dash-prefixed value with `=`, for example `--target=-app`. Use `polter app -- --help` to forward help to the executable.
 
 ## Project setup
 
