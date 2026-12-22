@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-22
+
+**Highlights:** The daemon now builds selected targets on startup, so you can run a fresh project before the first edit. CLI JSON output stays parseable, and blank arguments no longer trigger unintended builds.
+
 - Build selected targets on daemon startup without waiting for the first edit. Paused projects stay idle and a failed first build leaves the watcher running.
 - Keep build, clean, wait and log JSON output free of progress messages, including empty results and dry runs.
 - Separate daemon and build logs to prevent NUL bytes after a targeted rebuild, and avoid reporting normal Watchman shutdown as an error.
