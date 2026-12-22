@@ -247,7 +247,7 @@ describe("CLI commands", () => {
     configure([
       {
         ...target,
-        buildCommand: `node -e "require('fs').writeFileSync('app.js', '')"`,
+        buildCommand: `node -e "console.log(42);require('fs').writeFileSync('app.js', '')"`,
         outputPath: "app.js",
       },
     ]);
@@ -262,6 +262,7 @@ describe("CLI commands", () => {
       },
     );
     expect(result.status).toBe(0);
+    expect(result.stderr).toContain("42");
     expect(JSON.parse(result.stdout)).toMatchObject({ target: "cli", status: "success" });
   });
 

@@ -91,7 +91,7 @@ poltergeist build app --json
 
 Set `logging.level` to `debug`, `info`, `warn`, or `error` to filter diagnostics. Only `logging.file` names a log file. Console commands leave project files named after log levels untouched.
 
-`status`, `wait`, `build`, and `clean` provide JSON modes where supported. JSON mode writes results without progress banners. An idle wait returns `{"status":"idle"}` with the target when specified. A clean dry run reports candidates with zero removals. Empty logs return `[]`, and following logs writes one JSON record per line. Daemon diagnostics stay in the project daemon log when watching a single target so truncating build output cannot corrupt the stream.
+`status`, `wait`, `build`, and `clean` provide JSON modes where supported. JSON mode writes results without progress banners. With `build --json`, child output goes to stderr. An idle wait returns `{"status":"idle"}` with the target when specified. A clean dry run reports candidates with zero removals. Empty logs return `[]`, and following logs writes one JSON record per line. Daemon diagnostics stay in the project daemon log when watching a single target so truncating build output cannot corrupt the stream.
 
 Scripts can wait for a named target, inspect the result, or follow a target's build and test log channels without parsing the interactive panel.
 

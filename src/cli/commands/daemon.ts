@@ -363,6 +363,7 @@ export const registerDaemonCommands = (program: Command): void => {
         };
         const buildStatus = await builder.build([], {
           captureLogs: true,
+          redirectOutputToStderr: options.json,
           logFile: `.poltergeist-build-${target.name}.log`,
           force: options.force ?? false,
           onLock: showLockHints,

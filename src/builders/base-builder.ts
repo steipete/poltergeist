@@ -34,6 +34,7 @@ export const parseVitestProgressLine = (line: string): BuildProgress | null => {
 
 export interface BuildOptions {
   captureLogs?: boolean;
+  redirectOutputToStderr?: boolean;
   logFile?: string;
   force?: boolean;
   onLock?: () => void;
@@ -394,7 +395,8 @@ export abstract class BaseBuilder<T extends Target = Target> {
 
           writeBuildLog(data);
 
-          process.stdout.write(data);
+          if (options.redirectOutputToStderr) process.stderr.write(data);
+          else process.stdout.write(data);
         });
 
         child.stderr.on("data", (data) => {
