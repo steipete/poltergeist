@@ -75,7 +75,7 @@ export async function runDaemon(args: DaemonArgs): Promise<void> {
 
     poltergeist.onReady(notifyParentReady);
 
-    await poltergeist.start(target, { waitForInitialBuilds: false });
+    await poltergeist.startDaemon(target);
     logger.info("Daemon started successfully (initial builds running in background)");
 
     // Shutdown handlers exit the process. Keep it alive even when there are no targets.

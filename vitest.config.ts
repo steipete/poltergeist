@@ -35,7 +35,7 @@ export default defineConfig({
         "src/utils/cli-formatter.ts",
         "src/utils/build-status-manager.ts",
       ],
-      reporter: ["text", "text-summary", "html", "json-summary"],
+      reporter: ["text", "text-summary", "html", "json", "json-summary"],
       reportsDirectory: "./coverage",
       exclude: [
         "node_modules/",

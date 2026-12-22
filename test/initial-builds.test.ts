@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IntelligentBuildQueue } from "../src/build-queue.js";
+import { FileSystemUtils } from "../src/utils/filesystem.js";
 import { Poltergeist } from "../src/poltergeist.js";
 import { createMockBuilder, createTestHarness } from "./helpers.js";
 
@@ -39,6 +40,29 @@ function startup(count: number, failing?: string) {
 }
 
 describe("queued initial builds", () => {
+  it("starts a daemon build for the selected target and keeps watching after failure", async () => {
+    const { app, built, notifier } = startup(2, "app1");
+    try {
+      await app.startDaemon("app1");
+      await vi.waitFor(() => expect(notifier?.notifyBuildFailed).toHaveBeenCalledTimes(1));
+      expect(built).toEqual(["app1"]);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("does not schedule initial daemon builds while paused", async () => {
+    vi.spyOn(FileSystemUtils, "readPauseFlag").mockReturnValue(true);
+    const { app } = startup(1);
+    const enqueue = vi.spyOn(IntelligentBuildQueue.prototype, "queueTargetBuild");
+    try {
+      await app.startDaemon();
+      expect(enqueue).not.toHaveBeenCalled();
+    } finally {
+      await app.stop();
+    }
+  });
+
   it("observes even builds that finish before all targets are queued", async () => {
     const { app, built, notifier } = startup(4);
     try {

@@ -131,6 +131,13 @@ describe("displayLogs", () => {
     expect(payload[0]).toMatchObject({ target: "demo", message: "Build started" });
   });
 
+  it("prints an empty JSON list when no logs are found", async () => {
+    const file = createTempLogFile("");
+    await displayLogs(file, { target: "demo", lines: "10", json: true });
+    cleanup(file);
+    expect(JSON.parse(logSpy.mock.calls.flat().join(""))).toEqual([]);
+  });
+
   it("warns when no logs are found", async () => {
     const file = createTempLogFile("");
     await displayLogs(file, { target: "demo", lines: "10" });

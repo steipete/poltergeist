@@ -306,7 +306,7 @@ export const registerDaemonCommands = (program: Command): void => {
       const { config, projectRoot } = await loadConfigOrExit(options.config);
       const logger = new SimpleLogger(
         undefined,
-        options.verbose ? "debug" : config.logging?.level || "info",
+        options.json ? "warn" : options.verbose ? "debug" : config.logging?.level || "info",
       );
 
       try {
@@ -340,8 +340,8 @@ export const registerDaemonCommands = (program: Command): void => {
 
         const target = targetToBuild;
 
-        console.log(chalk.cyan(`🔨 Building ${target.name}...`));
-        if (FileSystemUtils.readPauseFlag(projectRoot)) {
+        if (!options.json) console.log(chalk.cyan(`🔨 Building ${target.name}...`));
+        if (!options.json && FileSystemUtils.readPauseFlag(projectRoot)) {
           console.log(
             chalk.yellow(
               `${ghost.warning()} Auto-builds are paused; this manual build will run anyway.`,
@@ -363,6 +363,7 @@ export const registerDaemonCommands = (program: Command): void => {
         };
         const buildStatus = await builder.build([], {
           captureLogs: true,
+          redirectOutputToStderr: options.json,
           logFile: `.poltergeist-build-${target.name}.log`,
           force: options.force ?? false,
           onLock: showLockHints,

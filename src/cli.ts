@@ -19,8 +19,8 @@ program
   .description(`👻 ${chalk.cyan("Poltergeist - The ghost that keeps your projects fresh")}`)
   .version(version, "-v, --version", "output the version number");
 
-configureProgramHelp(program);
 registerCliCommands(program);
+configureProgramHelp(program);
 configureDeprecatedFlags(program);
 
 if (process.argv.includes("--daemon-mode")) {

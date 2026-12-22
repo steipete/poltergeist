@@ -23,6 +23,7 @@ const initialClockTimeoutMs = 3000;
 export class WatchmanClient extends EventEmitter {
   private readonly client: ReturnType<typeof createWatchmanClient>;
   private watchRoot?: string;
+  private disconnecting = false;
   private logger: Logger;
   private readonly subscriptionHandlers = new Map<string, (data: unknown) => void>();
   private clock?: string; // Track the clock for incremental updates
@@ -43,6 +44,8 @@ export class WatchmanClient extends EventEmitter {
     });
 
     this.client.on("end", () => {
+      this.watchRoot = undefined;
+      if (this.disconnecting) return;
       this.logger.error("Watchman connection ended unexpectedly");
       this.emit("disconnected");
     });
@@ -55,6 +58,7 @@ export class WatchmanClient extends EventEmitter {
   }
 
   async connect(): Promise<void> {
+    this.disconnecting = false;
     return new Promise((resolve, reject) => {
       this.client.capabilityCheck(
         { optional: [], required: ["relative_root"] },
@@ -262,7 +266,9 @@ export class WatchmanClient extends EventEmitter {
       });
     }
 
-    this.client.end();
+    this.disconnecting = true;
+    this.watchRoot = undefined;
+    await this.client.end();
   }
 
   isConnected(): boolean {

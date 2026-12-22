@@ -8,6 +8,8 @@ export const HELP_GROUPS: CommandGroup[] = [
       { name: "start", aliases: ["haunt"], description: "Start watching and auto-building" },
       { name: "stop", aliases: ["rest"], description: "Stop Poltergeist daemon" },
       { name: "restart", description: "Restart Poltergeist daemon" },
+      { name: "pause", description: "Pause automatic builds" },
+      { name: "resume", description: "Resume automatic builds" },
       { name: "status", description: "Check build and daemon status" },
     ],
   },

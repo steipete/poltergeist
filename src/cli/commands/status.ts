@@ -151,13 +151,21 @@ export const registerStatusCommands = (program: Command): void => {
         }
 
         if (statusObj?.lastBuild?.status !== "building") {
+          if (options.json) {
+            console.log(JSON.stringify({ target: targetName, status: "idle" }));
+            return;
+          }
           console.log(chalk.yellow(`Target '${targetName}' is not currently building`));
           return exitWithError(`Target '${targetName}' is not currently building`, 0);
         }
         resolvedTarget = targetName;
         resolvedStatus = statusObj;
       } else if (activeBuilds.length === 0) {
-        console.log(chalk.yellow("No builds currently active"));
+        console.log(
+          options.json
+            ? JSON.stringify({ status: "idle" })
+            : chalk.yellow("No builds currently active"),
+        );
         return;
       } else if (activeBuilds.length === 1) {
         resolvedTarget = activeBuilds[0].name;
@@ -175,7 +183,7 @@ export const registerStatusCommands = (program: Command): void => {
       }
 
       const isJson = Boolean(options.json);
-      if (process.stdout.isTTY) {
+      if (!isJson && process.stdout.isTTY) {
         console.log(chalk.blue(`⏳ Waiting for '${resolvedTarget}' to complete...`));
       } else if (!isJson) {
         console.log(buildNonTtyWaitIntro(resolvedTarget, resolvedStatus).join("\n"));
@@ -188,8 +196,18 @@ export const registerStatusCommands = (program: Command): void => {
         const updatedStatus = await poltergeist.getStatus(resolvedTarget);
         const targetUpdate = updatedStatus[resolvedTarget] as StatusObject | undefined;
         if (!targetUpdate) {
-          console.log("❌ Build failed");
-          console.log("Target disappeared");
+          if (isJson)
+            console.log(
+              JSON.stringify({
+                target: resolvedTarget,
+                status: "error",
+                error: "Target disappeared",
+              }),
+            );
+          else {
+            console.log("❌ Build failed");
+            console.log("Target disappeared");
+          }
           return exitWithError("❌ Build failed\nError: Target disappeared");
         }
 
@@ -224,9 +242,9 @@ export const registerStatusCommands = (program: Command): void => {
           return;
         } else if (buildStatus === "failure") {
           const summary = lastBuild?.errorSummary ? `\nError: ${lastBuild.errorSummary}` : "";
-          console.log("❌ Build failed");
-          if (summary) {
-            console.log(summary.trim());
+          if (!isJson) {
+            console.log("❌ Build failed");
+            if (summary) console.log(summary.trim());
           }
           if (isJson) {
             console.log(
@@ -247,8 +265,10 @@ export const registerStatusCommands = (program: Command): void => {
         } else if (buildStatus !== "building") {
           const summary =
             buildStatus === undefined ? "unknown" : `Build ended with status: ${buildStatus}`;
-          console.log("❌ Build failed");
-          console.log(summary);
+          if (!isJson) {
+            console.log("❌ Build failed");
+            console.log(summary);
+          }
           if (isJson) {
             console.log(
               JSON.stringify(
@@ -267,8 +287,18 @@ export const registerStatusCommands = (program: Command): void => {
         }
 
         if (Date.now() - startTime > timeout) {
-          console.log("❌ Build failed");
-          console.log("Timeout exceeded");
+          if (isJson)
+            console.log(
+              JSON.stringify({
+                target: resolvedTarget,
+                status: "error",
+                error: "Timeout exceeded",
+              }),
+            );
+          else {
+            console.log("❌ Build failed");
+            console.log("Timeout exceeded");
+          }
           exitWithError("❌ Build failed\nError: Timeout exceeded");
         }
 

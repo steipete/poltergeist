@@ -243,12 +243,13 @@ export const registerProjectCommands = (program: Command): void => {
     .option("--json", "Output a JSON summary (non-dry-run only removes files)")
     .action(async (options) => {
       try {
-        console.log(chalk.gray(poltergeistMessage("info", "Cleaning up state files...")));
+        if (!options.json)
+          console.log(chalk.gray(poltergeistMessage("info", "Cleaning up state files...")));
 
         const { StateManager, isPoltergeistState } = await import("../../state.js");
         const stateFiles = await StateManager.listAllStates();
 
-        if (stateFiles.length === 0) {
+        if (!options.json && stateFiles.length === 0) {
           console.log(chalk.green("No state files found"));
           return;
         }
@@ -263,7 +264,7 @@ export const registerProjectCommands = (program: Command): void => {
           [];
 
         if (process.env.POLTERGEIST_DEBUG_CLEAN === "true") {
-          console.log("CLEAN files", JSON.stringify(stateFiles));
+          console.error("CLEAN files", JSON.stringify(stateFiles));
         }
 
         const deriveTargetName = (fileName: string): string => {
@@ -301,7 +302,7 @@ export const registerProjectCommands = (program: Command): void => {
           }
 
           if (process.env.POLTERGEIST_DEBUG_CLEAN === "true") {
-            console.log(
+            console.error(
               "CLEAN state",
               JSON.stringify(
                 {
@@ -320,18 +321,20 @@ export const registerProjectCommands = (program: Command): void => {
           if (!options.all && (state.process.isActive || !(heartbeat < ageThreshold))) continue;
 
           const reason = options.all ? "all files" : `inactive for ${daysThreshold}+ days`;
-          const actionLabel = options.dryRun ? "Would remove" : "Removing";
-          const message = `${actionLabel}: ${file}`;
-          console.log(options.dryRun ? chalk.blue(message) : chalk.yellow(message));
-          console.log(`    Project: ${state.projectName || "unknown"}`);
-          console.log(`    Target: ${state.target || targetName}`);
+          if (!options.json) {
+            const actionLabel = options.dryRun ? "Would remove" : "Removing";
+            const message = `${actionLabel}: ${file}`;
+            console.log(options.dryRun ? chalk.blue(message) : chalk.yellow(message));
+            console.log(`    Project: ${state.projectName || "unknown"}`);
+            console.log(`    Target: ${state.target || targetName}`);
 
-          if (!Number.isNaN(heartbeat)) {
-            const ageDays = Math.round((Date.now() - heartbeat) / msPerDay);
-            console.log(`    Age: ${ageDays} days`);
+            if (!Number.isNaN(heartbeat)) {
+              const ageDays = Math.round((Date.now() - heartbeat) / msPerDay);
+              console.log(`    Age: ${ageDays} days`);
+            }
+            console.log(`    Reason: ${reason}`);
+            console.log();
           }
-          console.log(`    Reason: ${reason}`);
-          console.log();
 
           if (!options.dryRun) {
             // A concurrent clean, or the owning process shutting down, can remove
@@ -356,21 +359,20 @@ export const registerProjectCommands = (program: Command): void => {
           });
         }
 
-        if (options.dryRun) {
+        if (options.json) {
+          console.log(
+            JSON.stringify(
+              { removed: removedCount, candidates: jsonReport.length, files: jsonReport },
+              null,
+              2,
+            ),
+          );
+        } else if (options.dryRun) {
           console.log(chalk.blue(`Would remove ${jsonReport.length} state file(s)`));
         } else {
           console.log(
             chalk.green(poltergeistMessage("success", `Removed ${removedCount} state file(s)`)),
           );
-          if (options.json) {
-            console.log(
-              JSON.stringify(
-                { removed: removedCount, candidates: jsonReport.length, files: jsonReport },
-                null,
-                2,
-              ),
-            );
-          }
         }
       } catch (error) {
         if (process.env.POLTERGEIST_DEBUG_CLEAN === "true") {

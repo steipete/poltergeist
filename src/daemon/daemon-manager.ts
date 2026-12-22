@@ -47,12 +47,6 @@ export class DaemonManager {
     return join(FileSystemUtils.getStateDirectory(), `${projectName}-${hash}-daemon.${extension}`);
   }
 
-  private getLogFilePath(projectPath: string, targetName?: string): string {
-    return targetName
-      ? FileSystemUtils.getLogFilePath(projectPath, targetName)
-      : this.daemonFile(projectPath, "log");
-  }
-
   async isDaemonRunning(projectPath: string): Promise<boolean> {
     return (await this.readDaemonInfo(projectPath, true)) !== null;
   }
@@ -122,7 +116,8 @@ export class DaemonManager {
     const stateDir = FileSystemUtils.getStateDirectory();
     await mkdir(stateDir, { recursive: true });
 
-    const logFile = this.getLogFilePath(projectRoot, target);
+    // Each build truncates its target log. The daemon keeps its own stream open.
+    const logFile = this.daemonFile(projectRoot, "log");
     // daemon-worker lives next to this file; prefer built .js, fall back to .ts with tsx loader
     const daemonDir =
       typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
@@ -374,7 +369,7 @@ export class DaemonManager {
    * Read the last N lines from the log file
    */
   async readLogFile(projectPath: string, lines?: number): Promise<string[]> {
-    const logFile = this.getLogFilePath(projectPath);
+    const logFile = this.daemonFile(projectPath, "log");
 
     if (!existsSync(logFile)) {
       return [];

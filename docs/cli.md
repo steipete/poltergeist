@@ -2,6 +2,8 @@
 
 Use `poltergeist` to configure and control builds. Run an executable with `polter`.
 
+Use `poltergeist <command> --help` for command-specific options. Omit optional targets and filters to use their defaults. Explicit empty or whitespace-only values are errors, including those from unset shell variables. Pass a non-negative whole number to `clean --days`. Attach a dash-prefixed value with `=`, for example `--target=-app`. Use `polter app -- --help` to forward help to the executable.
+
 ## Project setup
 
 Start in the project root.
@@ -54,6 +56,8 @@ When startup waits for initial builds, it tracks each queued target from the sta
 
 ## Daemon and build commands
 
+The daemon starts an initial build of each selected target after subscribing. A paused project skips this step. Startup returns before builds finish, and a failed first build leaves the daemon watching for fixes.
+
 At startup, Poltergeist waits up to three seconds for Watchman’s initial clock so subscriptions can start with changes since that point. If the clock is unavailable, the subscription starts with a full scan.
 
 | Command | Purpose |
@@ -89,7 +93,9 @@ poltergeist build app --json
 
 Set `logging.level` to `debug`, `info`, `warn`, or `error` to filter diagnostics. Only `logging.file` names a log file. Console commands leave project files named after log levels untouched.
 
-`status`, `wait`, `build`, and `clean` provide JSON modes where supported. Scripts can wait for a named target, inspect the result, or follow a target's build and test log channels without parsing the interactive panel.
+`status`, `wait`, `build`, and `clean` provide JSON modes where supported. JSON mode writes results without progress banners. With `build --json`, child output goes to stderr. An idle wait returns `{"status":"idle"}` with the target when specified. A clean dry run reports candidates with zero removals. Empty logs return `[]`, and following logs writes one JSON record per line. Daemon diagnostics stay in the project daemon log when watching a single target so truncating build output cannot corrupt the stream.
+
+Scripts can wait for a named target, inspect the result, or follow a target's build and test log channels without parsing the interactive panel.
 
 `logs` preserves raw compiler output, including JSON diagnostics, alongside daemon records. Raw output appears with the `build` level; records naming another target are filtered out when you select a target.
 
